@@ -16,6 +16,7 @@ export const createSession = async (user: AuthUser, appKind: AppKind) => {
     email: user.email,
     appKind,
     role: user.role.name,
+    sessionVersion: user.sessionVersion ?? 0,
   };
   const accessToken = generateAccessToken(payload);
   const refreshToken = generateRefreshToken(payload);

@@ -97,6 +97,35 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
 
+      - name: Production preflight and database backup
+        run: |
+          ssh $SSH_OPTS -p "$SSH_PORT" "$SSH_DEST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+            set -eu
+            cd "$DEPLOY_PATH"
+            test -f .env || { echo 'ERROR: production .env missing' >&2; exit 1; }
+            available_kb=$(awk '/MemAvailable:/ { print $2 }' /proc/meminfo)
+            if [ "${available_kb:-0}" -lt 4194304 ]; then
+              echo 'ERROR: less than 4 GiB RAM is available for the ClamAV scanner' >&2
+              exit 1
+            fi
+            docker compose -f docker-compose.prod.yml config -q
+            database_bytes=$(docker compose -f docker-compose.prod.yml exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "select pg_database_size(current_database())"')
+            free_kb=$(df -Pk . | awk 'NR == 2 { print $4 }')
+            if [ "$free_kb" -lt $((database_bytes / 1024 + 1048576)) ]; then
+              echo 'ERROR: insufficient free disk space for a verified database backup' >&2
+              exit 1
+            fi
+            mkdir -p backups
+            chmod 700 backups
+            backup="backups/skerp-predeploy-$(date -u +%Y%m%dT%H%M%SZ).dump"
+            umask 077
+            docker compose -f docker-compose.prod.yml exec -T postgres sh -lc 'pg_dump --format=custom --no-owner -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup"
+            test -s "$backup"
+            cat "$backup" | docker compose -f docker-compose.prod.yml exec -T postgres pg_restore --list - >/dev/null
+            sha256sum "$backup"
+            find backups -type f -name 'skerp-predeploy-*.dump' -mtime +30 -delete
+          REMOTE
+
       - name: Stream images to instance
         run: |
           docker save \

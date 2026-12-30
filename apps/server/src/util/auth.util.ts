@@ -19,10 +19,10 @@ export const verifyAccessToken = (token: string): JwtPayload => {
 export const verifyRefreshToken = (token: string): JwtPayload => {
   return jwt.verify(token, REFRESH_TOKEN_SECRET) as JwtPayload;
 };
-// Cross-site (e.g. ngrok demo where frontend and API are on different origins)
-// requires SameSite=None + Secure. Toggle with COOKIE_CROSS_SITE=true in .env.
-const crossSite = process.env.COOKIE_CROSS_SITE === "true";
 const isProd = process.env.NODE_ENV === "production";
+// Production is same-origin behind Caddy. Cross-site cookies remain a local
+// development option and cannot be enabled by production environment config.
+const crossSite = !isProd && process.env.COOKIE_CROSS_SITE === "true";
 
 export const accessCookieOptions = {
   httpOnly: true,

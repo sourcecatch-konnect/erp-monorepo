@@ -22,8 +22,8 @@ import { seedLedger } from "./seed-ledger.js";
  *
  * Run from apps/server:  pnpm exec tsx prisma/seed-admin.ts
  */
-const ADMIN_EMAIL = "admin@sktranslines.com";
-const ADMIN_PASSWORD = "Admin@123";
+const ADMIN_EMAIL = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_BOOTSTRAP_PASSWORD;
 
 const RM = PERMS.MASTERS;
 
@@ -62,6 +62,8 @@ const CANONICAL_ROLES: {
       PERMS.LORRY_RECEIPT.CANCEL,
       PERMS.LORRY_RECEIPT.DELIVER,
       PERMS.LORRY_RECEIPT.ACKNOWLEDGE,
+      PERMS.CUSTOMER_CARE.VIEW,
+      PERMS.CUSTOMER_CARE.MANAGE,
       PERMS.TRIP.VIEW,
       PERMS.TRIP.CREATE,
       PERMS.TRIP.UPDATE,
@@ -100,6 +102,17 @@ const CANONICAL_ROLES: {
       PERMS.BILLING.APPROVE,
       PERMS.RECEIPT.VIEW,
       PERMS.RECEIPT.APPROVE,
+      PERMS.CLAIM.VIEW,
+      PERMS.CLAIM.CREATE,
+      PERMS.CLAIM.UPDATE,
+      PERMS.CLAIM.SETTLE,
+      PERMS.CLAIM.RECOVERY,
+      PERMS.CLAIM.APPROVE,
+      // Rules on the broker.s claim. Deliberately NOT paired with
+      // ACK_BROKER (which Operations holds): the person who types the
+      // broker.s figures must not be the person who approves them. The
+      // service enforces the same rule per user.
+      PERMS.DELIVERY_CHALLAN.APPROVE,
     ],
   },
   {
@@ -111,6 +124,8 @@ const CANONICAL_ROLES: {
       PERMS.LORRY_RECEIPT.CREATE,
       PERMS.LORRY_RECEIPT.UPDATE,
       PERMS.LORRY_RECEIPT.DELIVER,
+      PERMS.CUSTOMER_CARE.VIEW,
+      PERMS.CUSTOMER_CARE.MANAGE,
       PERMS.TRIP.VIEW,
       PERMS.TRIP.CREATE,
       PERMS.TRIP.UPDATE,
@@ -133,6 +148,12 @@ const CANONICAL_ROLES: {
       PERMS.ATTACHMENTS.VIEW,
       PERMS.ATTACHMENTS.CREATE,
       PERMS.ATTACHMENTS.DOWNLOAD,
+      PERMS.CLAIM.VIEW,
+      PERMS.CLAIM.CREATE,
+      PERMS.CLAIM.UPDATE,
+      // Transcribes the broker.s bill and email into the challan. Approval
+      // sits with Branch Manager, not here.
+      PERMS.DELIVERY_CHALLAN.ACK_BROKER,
     ],
   },
   {
@@ -162,7 +183,11 @@ const CANONICAL_ROLES: {
       PERMS.CASH_PLANNING.ENTER,
       PERMS.CASH_PLANNING.APPROVE,
       PERMS.CASH_PLANNING.CLOSE,
+      PERMS.FINANCE_WORKFLOW.VIEW,
+      PERMS.FINANCE_WORKFLOW.MANAGE,
+      PERMS.FINANCE_WORKFLOW.APPROVE,
       PERMS.ATTACHMENTS.VIEW,
+      PERMS.ATTACHMENTS.CREATE,
       PERMS.ATTACHMENTS.DOWNLOAD,
       PERMS.BILLING.VIEW,
       PERMS.BILLING.CREATE,
@@ -188,8 +213,12 @@ const CANONICAL_ROLES: {
       PERMS.DRIVER_FINANCE.SALARY_APPROVE,
       PERMS.DRIVER_FINANCE.ADVANCE_MANAGE,
       PERMS.DRIVER_FINANCE.PAY,
+      PERMS.CLAIM.VIEW,
+      PERMS.CLAIM.SETTLE,
+      PERMS.CLAIM.RECOVERY,
       PERMS.LEDGER.VIEW,
       PERMS.LEDGER.VOUCHER_VIEW,
+      PERMS.FINANCE_WORKFLOW.VIEW,
       PERMS.LEDGER.MANAGE,
       PERMS.LEDGER.JOURNAL_CREATE,
       PERMS.WORKSHOP.PO_VIEW,
@@ -226,6 +255,7 @@ const CANONICAL_ROLES: {
       PERMS.BILLING.VIEW,
       PERMS.RECEIPT.VIEW,
       PERMS.DRIVER_FINANCE.SALARY_VIEW,
+      PERMS.CLAIM.VIEW,
       PERMS.LEDGER.VIEW,
       PERMS.LEDGER.VOUCHER_VIEW,
       PERMS.WORKSHOP.PO_VIEW,
@@ -390,23 +420,26 @@ async function main() {
   });
 
   // 4. Admin user
-  const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 10);
+  if (!ADMIN_EMAIL) {
+    throw new Error(
+      "ADMIN_BOOTSTRAP_EMAIL is required to seed the initial admin user",
+    );
+  }
   const existing = await db.user.findUnique({
     where: { email: ADMIN_EMAIL },
   });
 
   if (existing) {
-    await db.user.update({
-      where: { email: ADMIN_EMAIL },
-      data: {
-        password: passwordHash,
-        roleId: adminRole.id,
-        status: true,
-        branchScope: "ALL",
-      },
-    });
-    console.log("Updated existing admin user.");
+    console.log(
+      "Bootstrap admin already exists; credentials and access were left unchanged.",
+    );
   } else {
+    if (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 16) {
+      throw new Error(
+        "Set a unique ADMIN_BOOTSTRAP_PASSWORD of at least 16 characters for the initial admin user",
+      );
+    }
+    const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 12);
     await db.user.create({
       data: {
         userName: "admin",
@@ -421,7 +454,9 @@ async function main() {
         branchScope: "ALL",
       },
     });
-    console.log("Created admin user.");
+    console.log(
+      "Created bootstrap admin user. Remove the bootstrap password from the runtime environment now.",
+    );
   }
 
   // 5. UserBranch backfill
@@ -429,11 +464,6 @@ async function main() {
 
   // 6. Chart of accounts (GL + bank/cash ledgers) for the double-entry ledger
   await seedLedger(db);
-
-  console.log("\n=== Admin credentials ===");
-  console.log("  Email:    " + ADMIN_EMAIL);
-  console.log("  Password: " + ADMIN_PASSWORD);
-  console.log("=========================");
 }
 
 main()

@@ -60,6 +60,7 @@ import { initTrackingRealtime } from "./modules/tracking/tracking.realtime.js";
 import { startNotificationWorkers } from "./modules/notifications/worker.js";
 import { startDeliverySweeps } from "./modules/lorry-receipt/lr-delivery.sweeps.js";
 import { startDriverLicenseExpirySweep } from "./modules/driver/driver.sweeps.js";
+import { startClaimStaleSweep } from "./modules/claim/claim.alerts.js";
 import { seedNotificationDefaults } from "./modules/notifications/notification.seed.js";
 import { createQueueDashboard } from "./modules/notifications/queue-dashboard.js";
 import MRRRRoute from "./modules/mrrr/mrrr.route.js";
@@ -71,6 +72,8 @@ import vpLoadingRoute from "./modules/vp-loading/vp-loading.route.js";
 import railRakeRoute from "./modules/rail-rake/rail-rake.route.js";
 import railBranchGrnRoute from "./modules/rail-branch-grn/rail-branch-grn.route.js";
 import deliveryChallanRoute from "./modules/delivery-challan/delivery-challan.route.js";
+import deliveryChallanAckRoute from "./modules/delivery-challan-ack/delivery-challan-ack.route.js";
+import detentionRoute from "./modules/detention/detention.route.js";
 import railRakeOperationRoute from "./modules/rail-rake-operation/rail-rake-operation.route.js";
 import tablePrefRoute from "./modules/user-pref/table-pref.route.js";
 import oneLapTrackerRoute from "./modules/one-lap-tracker/one-lap-tracker.route.js";
@@ -86,14 +89,28 @@ import trainingRoute from "./modules/training/training.route.js";
 // remove-before-prod: in-app feedback (testing phase only).
 import feedbackRoute, { isFeedbackEnabled } from "./modules/feedback/feedback.route.js";
 import driverFinanceRoute from "./modules/driver-finance/driver-finance.route.js";
+import claimRoute from "./modules/claim/claim.route.js";
+import workflowCaseRoute from "./modules/workflow-case/workflow-case.route.js";
 const app = express();
 
-// Reflect any origin (LAN, ngrok, etc). Wildcard "*" can't be used with
-// credentials: true, so we echo the incoming Origin header instead.
+const webOrigin = (() => {
+  try {
+    return process.env.WEB_URL ? new URL(process.env.WEB_URL).origin : "";
+  } catch {
+    return "";
+  }
+})();
+const allowedOrigins = new Set(
+  [webOrigin, ...(process.env.CORS_ALLOWED_ORIGINS ?? "").split(",")]
+    .map((value) => value.trim())
+    .filter(Boolean),
+);
+
+// Credentialed browser requests are restricted to the configured ERP origins.
 app.use(
   cors({
-    origin: (origin, callback) => callback(null, origin ?? true),
-    credentials: true, // IMPORTANT
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
+    credentials: true,
   }),
 );
 // gzip/deflate JSON and CSV responses (list endpoints are the bulk of the
@@ -156,6 +173,7 @@ app.use("/creditors", creditorRoute);
 app.use("/cash-accounts", cashAccountRoute);
 app.use("/cash-planning", cashPlanningRoute);
 app.use("/ledger", ledgerRoute);
+app.use("/workflow-cases", workflowCaseRoute);
 app.use("/ewaybills", ewaybillRoute);
 app.use("/admin", adminRoute);
 app.use("/notifications", notificationRoute);
@@ -168,7 +186,9 @@ app.use("/grn", grnRoute);
 app.use("/vp-loading", vpLoadingRoute);
 app.use("/rail-rakes", railRakeRoute);
 app.use("/rail-branch-grns", railBranchGrnRoute);
+app.use("/delivery-challans", deliveryChallanAckRoute);
 app.use("/delivery-challans", deliveryChallanRoute);
+app.use("/detention", detentionRoute);
 app.use("/rail-rake-operations", railRakeOperationRoute);
 app.use("/me/table-prefs", tablePrefRoute);
 // BullMQ dashboard — inspect notification queues at /admin/queues (login required)
@@ -186,6 +206,7 @@ app.use("/training", trainingRoute);
 // remove-before-prod: FEEDBACK_ENABLED=false → every /feedback/* 404s.
 if (isFeedbackEnabled()) app.use("/feedback", feedbackRoute);
 app.use("/driver-finance", driverFinanceRoute);
+app.use("/claims", claimRoute);
 app.use(errorMiddleware);
 // Fix BigInt serialization
 app.set("json replacer", (_key: string, value: unknown) =>
@@ -202,6 +223,7 @@ async function bootstrap() {
   startNotificationWorkers();
   startDeliverySweeps();
   startDriverLicenseExpirySweep();
+  startClaimStaleSweep();
 
   seedNotificationDefaults().catch((error) => {
     console.error("[notifications] Failed to seed defaults:", error);

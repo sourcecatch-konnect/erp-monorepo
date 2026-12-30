@@ -106,6 +106,8 @@ COPY --from=builder /app/packages/config/src ./packages/config/src
 COPY --from=builder /app/packages/types/dist ./packages/types/dist
 COPY --from=builder /app/packages/validators/dist ./packages/validators/dist
 
+USER node
+
 WORKDIR /app/apps/server
 
 EXPOSE 5000

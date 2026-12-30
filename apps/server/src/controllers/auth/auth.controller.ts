@@ -11,6 +11,7 @@ import {
   resetPasswordService,
 } from "../../Services/auth/password-reset.services.js";
 import { ValidationError } from "../../lib/error.js";
+import { db } from "../../../prisma/prisma.js";
 import {
   accessCookieOptions,
   generateAccessToken,
@@ -76,7 +77,8 @@ export const forgotPasswordController = async (req: Request, res: Response) => {
   // Same response whether or not the address is registered.
   return res.json({
     success: true,
-    message: "If that email is registered, a password reset link has been sent.",
+    message:
+      "If that email is registered, a password reset link has been sent.",
   });
 };
 
@@ -125,12 +127,29 @@ export const refreshTokenController = async (req: Request, res: Response) => {
     }
 
     const payload = verifyRefreshToken(refreshToken);
+    const user = await db.user.findUnique({
+      where: { id: payload.userId },
+      select: { status: true, sessionVersion: true },
+    });
+    if (
+      !user ||
+      !user.status ||
+      (payload.sessionVersion ?? 0) !== user.sessionVersion
+    ) {
+      res.clearCookie("accessToken", accessCookieOptions);
+      res.clearCookie("refreshToken", refreshCookieOptions);
+      return res.status(401).json({
+        success: false,
+        message: "Session expired. Please sign in again.",
+      });
+    }
 
     const newAccessToken = generateAccessToken({
       userId: payload.userId,
       email: payload.email,
       appKind: payload.appKind,
       role: payload.role,
+      sessionVersion: user.sessionVersion,
     });
 
     res.cookie("accessToken", newAccessToken, accessCookieOptions);

@@ -17,15 +17,47 @@ import {
 
 const router = Router();
 
-router.post("/login", webLoginController);
-router.post("/admin/login", adminLoginController);
-router.post("/employee/login", employeeLoginController);
+const loginIpLimit = (name: string) =>
+  rateLimit({
+    name: `${name}-ip`,
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    key: clientIp,
+  });
+const loginAccountLimit = (name: string) =>
+  rateLimit({
+    name: `${name}-account`,
+    windowMs: 15 * 60 * 1000,
+    max: 6,
+    key: emailKey,
+  });
+
+router.post(
+  "/login",
+  loginIpLimit("web-login"),
+  loginAccountLimit("web-login"),
+  webLoginController,
+);
+router.post(
+  "/admin/login",
+  loginIpLimit("admin-login"),
+  loginAccountLimit("admin-login"),
+  adminLoginController,
+);
+router.post(
+  "/employee/login",
+  loginIpLimit("employee-login"),
+  loginAccountLimit("employee-login"),
+  employeeLoginController,
+);
 
 // FORGOT PASSWORD
 // Per (IP + email): 3 requests / 15 min. After the window elapses the caller
 // can try again — the wait is returned in the `Retry-After` header.
 const emailKey = (req: Request) =>
-  `${clientIp(req)}:${String(req.body?.email ?? "").trim().toLowerCase()}`;
+  `${clientIp(req)}:${String(req.body?.email ?? "")
+    .trim()
+    .toLowerCase()}`;
 
 router.post(
   "/forgot-password",
