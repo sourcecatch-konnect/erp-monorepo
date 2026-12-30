@@ -360,6 +360,7 @@ export type LROrderContext = {
   route: { source: string | null; destination: string | null } | null;
   trucks: { truckIndex: number; lineCount: number }[];
   lines: LROrderContextLine[];
+  goods: { name: string; quantity: number }[];
 };
 
 const LOOKUP_SIZE = { size: 1000 } as const;
