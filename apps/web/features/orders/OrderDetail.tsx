@@ -426,7 +426,11 @@ export default function OrderDetail({ orderId }: { orderId: string }) {
               <Field
                 label="Order type"
                 value={
-                  order.orderType === "Truck" ? "Truck hire" : "Goods transport"
+                  order.orderType === "Truck"
+                    ? order.items?.length
+                      ? "Truck hire + goods"
+                      : "Truck hire"
+                    : "Goods transport"
                 }
               />
             </dl>
@@ -490,6 +494,27 @@ export default function OrderDetail({ orderId }: { orderId: string }) {
                 </Table>
               </div>
             )}
+
+            {order.orderType === "Truck" && (order.items?.length ?? 0) > 0 ? (
+              <div className="mt-4 overflow-hidden rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="text-xs uppercase">Goods</TableHead>
+                      <TableHead className="text-xs uppercase">Qty per truck</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {order.items?.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="font-medium">{item.goods?.name ?? "—"}</TableCell>
+                        <TableCell>{item.quantity}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : null}
 
             {/* Freight total */}
             <div className="mt-4 rounded-lg border bg-muted/40 px-4 py-3">

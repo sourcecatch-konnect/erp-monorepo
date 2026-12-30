@@ -143,7 +143,12 @@ export default function OrderForm({ mode, order }: Props) {
       order?.contactPersonName || order?.contactMobile || order?.contactEmail,
     ),
   );
-  const softOnly = mode === "edit" && order?.status === "Confirmed";
+  const [truckSectionEnabled, setTruckSectionEnabled] = React.useState(
+    order ? order.orderType === "Truck" : true,
+  );
+  const [goodsSectionEnabled, setGoodsSectionEnabled] = React.useState(
+    Boolean(order && (order.orderType === "Item" || order.items?.length)),
+  );
 
   const customers = useQuery({
     queryKey: orderLookupKeys.customers,
@@ -168,6 +173,7 @@ export default function OrderForm({ mode, order }: Props) {
   const form = useForm<CreateOrderFormInput, unknown, CreateOrderBody>({
     resolver: zodResolver(createOrderSchema),
     mode: "onTouched",
+    shouldUnregister: false,
     defaultValues: order
       ? {
         customerId: order.customerId,
@@ -228,37 +234,33 @@ export default function OrderForm({ mode, order }: Props) {
 
   const [submitting, setSubmitting] = React.useState(false);
 
-  // When the user flips order type, drop the other type's lines. Both editors
-  // seed an empty row on mount, so without this the hidden array's blank rows
-  // (e.g. a goods row with no goodsId) keep failing Zod even though that type
-  // isn't active. The first run only clears errors (loaded edit data, which is
-  // already correct for its type, must not be marked dirty or wiped).
-  const didInitOrderType = React.useRef(false);
   React.useEffect(() => {
-    const interaction = didInitOrderType.current;
-    // Truck orders use `consignments`; Item orders use `items`. Clear the other.
-    const inactive = orderType === "Truck" ? "items" : "consignments";
-    if (interaction) {
-      form.setValue(inactive, [], { shouldDirty: true, shouldValidate: false });
-    }
-    form.clearErrors(inactive);
-    didInitOrderType.current = true;
-  }, [orderType, form]);
+    form.setValue("orderType", truckSectionEnabled ? "Truck" : "Item", {
+      shouldDirty: true,
+    });
+  }, [truckSectionEnabled, form]);
 
   const onSubmit = async (values: CreateOrderBody) => {
     setSubmitting(true);
+    const submittedValues = {
+      ...values,
+      items: goodsSectionEnabled ? values.items : [],
+    };
 
     try {
       if (mode === "edit" && order) {
-        await orderApi.update(order.id, { ...values, version: order.version });
+        await orderApi.update(order.id, {
+          ...submittedValues,
+          version: order.version,
+        });
         toast.success(
-          order.status === "Rejected"
-            ? "Order resubmitted for approval"
+          order.status === "Rejected" || order.status === "Confirmed"
+            ? "Order updated and sent for approval"
             : "Order updated",
         );
         router.push(`/orders/${encodeURIComponent(order.orderNumber)}`);
       } else {
-        const created = await orderApi.create(values);
+        const created = await orderApi.create(submittedValues);
         toast.success(
           `Order ${created.orderNumber} created and sent for approval`,
         );
@@ -314,12 +316,6 @@ export default function OrderForm({ mode, order }: Props) {
               : "Create a new booking request and submit it for approval."}
           </p>
 
-          {softOnly ? (
-            <p className="mt-2 rounded-md bg-amber-50 px-3 py-1.5 text-xs text-amber-700">
-              Confirmed order — only contact details and instructions are
-              editable.
-            </p>
-          ) : null}
         </div>
 
         <div className="grid gap-4">
@@ -333,7 +329,7 @@ export default function OrderForm({ mode, order }: Props) {
               label="Customer (Consignor)"
               required
               options={toOptions(customers.data ?? [])}
-              disabled={softOnly}
+
             />
 
             <ComboboxField
@@ -341,7 +337,7 @@ export default function OrderForm({ mode, order }: Props) {
               label="Consignee"
               options={toOptions(customers.data ?? [])}
               emptyText="No customers found"
-              disabled={softOnly}
+
             />
 
             <Controller
@@ -379,7 +375,7 @@ export default function OrderForm({ mode, order }: Props) {
               label="From branch"
               required
               options={toOptions(branches.data ?? [])}
-              disabled={softOnly}
+
             />
 
             <ComboboxField
@@ -387,7 +383,7 @@ export default function OrderForm({ mode, order }: Props) {
               label="To branch"
               required
               options={toOptions(branches.data ?? [])}
-              disabled={softOnly}
+
             />
             <ComboboxField
               name="routeId"
@@ -397,10 +393,10 @@ export default function OrderForm({ mode, order }: Props) {
                 value: route.id,
               }))}
               emptyText="No routes found"
-              disabled={softOnly}
+
               actionLabel="+ Add route"
               onAction={
-                !softOnly && canCreateRoute
+                canCreateRoute
                   ? () => setRouteFormOpen(true)
                   : undefined
               }
@@ -421,7 +417,7 @@ export default function OrderForm({ mode, order }: Props) {
                       ? "No saved locations"
                       : "Select a customer first"
                   }
-                  disabled={softOnly || !customerId}
+                  disabled={!customerId}
                 />
 
                 <IconTextField<CreateOrderFormInput>
@@ -439,72 +435,53 @@ export default function OrderForm({ mode, order }: Props) {
             title="Order Details"
             columns={2}
           >
-            {/* Order type — segmented control with an animated active pill. */}
             <div className="col-span-full">
               <div className="inline-flex rounded-lg border bg-muted/40 p-1">
-                {(["Truck", "Item"] as const).map((t) => {
-                  const active = orderType === t;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      disabled={softOnly}
-                      onClick={() =>
-                        form.setValue("orderType", t, { shouldDirty: true })
-                      }
-                      className={[
-                        "relative rounded-md px-4 py-1.5 text-sm font-medium transition-colors",
-                        active
-                          ? "text-foreground"
-                          : "text-muted-foreground hover:text-foreground",
-                        softOnly ? "cursor-not-allowed opacity-60" : "",
-                      ].join(" ")}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="orderTypePill"
-                          transition={{
-                            type: "spring",
-                            stiffness: 400,
-                            damping: 32,
-                          }}
-                          className="absolute inset-0 -z-0 rounded-md bg-background shadow-sm ring-1 ring-border"
-                        />
-                      )}
-                      <span className="relative z-10 inline-flex items-center gap-1.5">
-                        <IconTruck
-                          size={15}
-                          className={active ? "text-primary" : ""}
-                        />
-                        {t === "Truck" ? "Truck hire" : "Item / Goods"}
-                      </span>
-                    </button>
-                  );
-                })}
+                {([
+                  { key: "truck", label: "Truck hire", active: truckSectionEnabled },
+                  { key: "goods", label: "Item / Goods", active: goodsSectionEnabled },
+                ] as const).map((section) => (
+                  <button
+                    key={section.key}
+                    type="button"
+                    aria-pressed={section.active}
+                    disabled={section.active && !(
+                      section.key === "truck"
+                        ? goodsSectionEnabled
+                        : truckSectionEnabled
+                    )}
+                    onClick={() => section.key === "truck"
+                      ? setTruckSectionEnabled((enabled) => !enabled)
+                      : setGoodsSectionEnabled((enabled) => {
+                          if (enabled) {
+                            form.setValue("items", [], { shouldDirty: true });
+                          }
+                          return !enabled;
+                        })}
+                    className={`rounded-md px-4 py-1.5 text-sm font-medium ${section.active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <IconTruck size={15} className={section.active ? "text-primary" : ""} />
+                      {section.label}
+                    </span>
+                  </button>
+                ))}
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                {orderType === "Truck"
-                  ? "Book one or more trucks by vehicle type, then add consignment lines."
-                  : "Add goods line items with quantity."}
+                Goods quantities apply per truck and are copied to each truck&apos;s LR.
               </p>
             </div>
 
-            {orderType === "Truck" ? (
+            {truckSectionEnabled ? (
               <div className="col-span-full space-y-5">
                 <div className="grid gap-4 md:grid-cols-2">
                   <ComboboxField
                     name="vehicleTypeId"
                     label="Vehicle type"
                     required
-                    options={toOptions(
-                      (vehicleTypes.data ?? []).map((v) => ({
-                        id: v.id,
-                        name: v.name,
-                      })),
-                    )}
-                    disabled={softOnly}
-                  />
+                    options={toOptions((vehicleTypes.data ?? []).map((v) => ({ id: v.id, name: v.name })))}
 
+                  />
                   <IconTextField<CreateOrderFormInput>
                     name="truckQuantity"
                     label="Truck quantity"
@@ -513,22 +490,19 @@ export default function OrderForm({ mode, order }: Props) {
                     min={1}
                     suffix="trucks"
                     required
-                    disabled={softOnly}
+
                   />
                 </div>
+                <p className="rounded-md border border-dashed bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+                  Loading and unloading points are entered when you create each truck&apos;s LR.
+                </p>
+              </div>
+            ) : null}
 
-                {!softOnly && (
-                  <p className="rounded-md border border-dashed bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
-                    Loading/unloading points and goods aren&apos;t needed here
-                    — add them per truck when you create that truck&apos;s LR.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="col-span-full">
-                <ItemLinesEditor goodsOptions={toOptions(goods.data ?? [])} />
-              </div>
-            )}
+            <ItemLinesEditor
+              goodsOptions={toOptions(goods.data ?? [])}
+              enabled={goodsSectionEnabled}
+            />
           </FormSection>
 
           <FormSection

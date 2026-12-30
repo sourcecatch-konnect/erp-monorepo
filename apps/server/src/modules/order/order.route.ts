@@ -218,7 +218,7 @@ router.post("/", can(PERMS.ORDER.CREATE), async (req, res) => {
 
   // 2. Prepare nested data outside transaction
   const itemCreates =
-    data.orderType === "Item" && data.items?.length
+    data.items?.length
       ? data.items.map((i) => ({
           goodsId: i.goodsId,
           quantity: i.quantity,
@@ -376,33 +376,12 @@ router.patch("/:id", can(PERMS.ORDER.UPDATE), async (req, res) => {
   const data = parsed.data;
   const me = actorId(req);
   const isResubmit = existing.status === "Rejected";
+  const requiresApproval = isResubmit || existing.status === "Confirmed";
 
   const updated = await db.$transaction(async (tx) => {
-    if (existing.status === "Confirmed") {
-      // Soft fields only.
-      const row = await tx.order.update({
-        where: { id },
-        data: {
-          contactPersonName: data.contactPersonName,
-          contactMobile: data.contactMobile,
-          contactEmail: data.contactEmail,
-          specialInstructions: data.specialInstructions,
-          updatedById: me,
-          version: { increment: 1 },
-        },
-        include: orderInclude,
-      });
-      await writeOrderEvent(
-        tx,
-        id,
-        me,
-        "edited",
-        "Contact / instructions updated",
-      );
-      return row;
-    }
-
-    // PendingApproval or Rejected → full edit. Replace item + consignment lines.
+    // Confirmed orders have no LR groups yet. Editing their booking details
+    // sends them back for approval so the approved freight is recalculated.
+    // PendingApproval and Rejected orders remain fully editable as before.
     assertBranchAccess(req, data.fromBranchId);
     await tx.orderItem.deleteMany({ where: { orderId: id } });
     await tx.orderConsignment.deleteMany({ where: { orderId: id } });
@@ -425,41 +404,39 @@ router.patch("/:id", can(PERMS.ORDER.UPDATE), async (req, res) => {
         contactPersonName: data.contactPersonName ?? null,
         contactMobile: data.contactMobile ?? null,
         contactEmail: data.contactEmail ?? null,
-        status: isResubmit ? "PendingApproval" : existing.status,
+        status: requiresApproval ? "PendingApproval" : existing.status,
+        bookingFreightAmount:
+          existing.status === "Confirmed" ? null : undefined,
         rejectionReason: isResubmit ? null : existing.rejectionReason,
         updatedById: me,
         version: { increment: 1 },
-       items:
-  data.orderType === "Item" && data.items?.length
-    ? {
-        create: data.items.map((i) => ({
-          goodsId: i.goodsId,
-          quantity: i.quantity,
-
-        })),
-      }
-    : undefined,
-
-consignments:
-  data.orderType === "Truck" && data.consignments?.length
-    ? {
-        create: data.consignments.map((c) => ({
-          truckIndex: c.truckIndex,
-          totalWeight: c.totalWeight,
-          unit: c.totalWeightUnit,
-          loadingLocationId: c.loadingLocationId ?? null,
-          unloadingLocationId: c.unloadingLocationId ?? null,
-          goods: (c.goods ?? []).length
-            ? {
-                create: (c.goods ?? []).map((g) => ({
-                  goodsId: g.goodsId,
-                  quantity: g.quantity,
-                })),
-              }
-            : undefined,
-        })),
-      }
-    : undefined,
+        items: data.items?.length
+          ? {
+              create: data.items.map((item) => ({
+                goodsId: item.goodsId,
+                quantity: item.quantity,
+              })),
+            }
+          : undefined,
+        consignments: data.orderType === "Truck" && data.consignments?.length
+          ? {
+              create: data.consignments.map((consignment) => ({
+                truckIndex: consignment.truckIndex,
+                totalWeight: consignment.totalWeight,
+                unit: consignment.totalWeightUnit,
+                loadingLocationId: consignment.loadingLocationId ?? null,
+                unloadingLocationId: consignment.unloadingLocationId ?? null,
+                goods: consignment.goods?.length
+                  ? {
+                      create: consignment.goods.map((item) => ({
+                        goodsId: item.goodsId,
+                        quantity: item.quantity,
+                      })),
+                    }
+                  : undefined,
+              })),
+            }
+          : undefined,
       },
       include: orderInclude,
     });
@@ -476,7 +453,7 @@ consignments:
     return row;
   });
 
-  if (isResubmit) {
+  if (requiresApproval) {
     await publishNotificationEvent({
       eventType: "order.submitted",
       sourceModule: "order",

@@ -495,6 +495,27 @@ export default function LRForm({ orderId, tripId }: Props) {
     control: form.control,
     name: "lrs",
   });
+  const orderGoodsPrefilled = React.useRef(false);
+  React.useEffect(() => {
+    if (
+      source !== "FROM_ORDER" ||
+      !orderContext.data ||
+      orderGoodsPrefilled.current ||
+      orderContext.data.goods.length === 0
+    ) {
+      return;
+    }
+    form.setValue(
+      "lrs.0.goods",
+      orderContext.data.goods.map((item) => ({
+        name: item.name,
+        description: "",
+        quantity: item.quantity,
+      })),
+      { shouldDirty: false, shouldValidate: true },
+    );
+    orderGoodsPrefilled.current = true;
+  }, [form, orderContext.data, source]);
   const errors = form.formState.errors;
   useScrollToFirstError(formRef, form.formState);
 

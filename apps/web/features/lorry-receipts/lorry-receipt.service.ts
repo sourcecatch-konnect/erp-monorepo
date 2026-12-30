@@ -312,6 +312,7 @@ type OrderContextRow = {
     sourceCity?: { id: string; name: string } | null;
     destinationCity?: { id: string; name: string } | null;
   } | null;
+  items?: { quantity: number; goods?: { name: string } | null }[];
   consignments?: {
     truckIndex: number;
     totalWeight?: string | number | null;
@@ -350,6 +351,7 @@ export type LROrderContext = {
   route: { source: string | null; destination: string | null } | null;
   trucks: { truckIndex: number; lineCount: number }[];
   lines: LROrderContextLine[];
+  goods: { name: string; quantity: number }[];
 };
 
 const LOOKUP_SIZE = { size: 1000 } as const;
@@ -589,6 +591,10 @@ export const lrLookups = {
         : null,
       trucks,
       lines,
+      goods: (order.items ?? []).map((item) => ({
+        name: item.goods?.name ?? "",
+        quantity: item.quantity,
+      })),
     };
   },
 };

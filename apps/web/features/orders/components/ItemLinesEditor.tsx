@@ -20,8 +20,10 @@ type FormValues = CreateOrderFormInput;
 
 export default function ItemLinesEditor({
   goodsOptions,
+  enabled = true,
 }: {
   goodsOptions: ComboboxOption[];
+  enabled?: boolean;
 }) {
   const {
     control,
@@ -52,14 +54,13 @@ export default function ItemLinesEditor({
   };
 
   React.useEffect(() => {
-    if (fields.length === 0) addRow();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (enabled && fields.length === 0) addRow();
+  }, [addRow, enabled, fields.length]);
 
   const itemsError = errors.items?.message;
 
   return (
-    <div className="col-span-full space-y-2">
+    <div className={`col-span-full space-y-2 ${enabled ? "" : "hidden"}`}>
       <div className="overflow-x-auto rounded-lg border">
         <Table className="min-w-full">
           <TableHeader>
