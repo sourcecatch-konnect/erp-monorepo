@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { db } from "../../../prisma/prisma.js";
 import { BadRequestError } from "../../lib/error.js";
+import { invalidateUser } from "../../auth/permission-cache.js";
 import { sendPasswordResetEmail } from "../email/email.services.js";
 
 const SALT_ROUNDS = 10;
@@ -24,7 +25,7 @@ const buildResetUrl = (rawToken: string): string => {
  * attacker can't enumerate accounts.
  */
 export const requestPasswordResetService = async (
-  rawEmail: string
+  rawEmail: string,
 ): Promise<void> => {
   const email = rawEmail.trim();
 
@@ -66,7 +67,7 @@ export const requestPasswordResetService = async (
  */
 export const resetPasswordService = async (
   rawToken: string,
-  newPassword: string
+  newPassword: string,
 ): Promise<void> => {
   const row = await db.passwordResetToken.findUnique({
     where: { tokenHash: hashToken(rawToken) },
@@ -75,7 +76,7 @@ export const resetPasswordService = async (
   if (!row || row.usedAt || row.expiresAt.getTime() < Date.now()) {
     throw new BadRequestError(
       "This reset link is invalid or has expired. Please request a new one.",
-      "RESET_TOKEN_INVALID"
+      "RESET_TOKEN_INVALID",
     );
   }
 
@@ -84,11 +85,12 @@ export const resetPasswordService = async (
   await db.$transaction([
     db.user.update({
       where: { id: row.userId },
-      data: { password: passwordHash },
+      data: { password: passwordHash, sessionVersion: { increment: 1 } },
     }),
     db.passwordResetToken.update({
       where: { id: row.id },
       data: { usedAt: new Date() },
     }),
   ]);
+  invalidateUser(row.userId);
 };

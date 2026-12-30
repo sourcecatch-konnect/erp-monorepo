@@ -3,6 +3,7 @@ import { ALL_PERMISSION_KEYS, type PermissionKey } from "@skerp/types";
 
 export type UserPermissionContext = {
   userId: string;
+  sessionVersion: number;
   roleId: string;
   roleName: string;
   isSystemRole: boolean;
@@ -21,12 +22,13 @@ export type UserPermissionContext = {
  * permission" — that's how the legacy ROLES.ADMIN bypass is replaced.
  */
 export const resolvePermissions = async (
-  userId: string
+  userId: string,
 ): Promise<UserPermissionContext | null> => {
   const user = await db.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
+      sessionVersion: true,
       roleId: true,
       status: true,
       branchScope: true,
@@ -56,10 +58,12 @@ export const resolvePermissions = async (
   if (!user || !user.status || !user.role) return null;
 
   let permissions: Set<string>;
- if (user.role.isSystem) {
-  permissions = new Set(ALL_PERMISSION_KEYS);
-} else {
-    permissions = new Set(user.role.rolePermissions.map((r) => r.permission.key));
+  if (user.role.isSystem) {
+    permissions = new Set(ALL_PERMISSION_KEYS);
+  } else {
+    permissions = new Set(
+      user.role.rolePermissions.map((r) => r.permission.key),
+    );
     for (const up of user.userPermissions) {
       if (up.effect === "GRANT") permissions.add(up.permission.key);
       else permissions.delete(up.permission.key);
@@ -77,6 +81,7 @@ export const resolvePermissions = async (
 
   return {
     userId: user.id,
+    sessionVersion: user.sessionVersion,
     roleId: user.role.id,
     roleName: user.role.name,
     isSystemRole: user.role.isSystem,
@@ -91,5 +96,5 @@ export const resolvePermissions = async (
  */
 export const hasPermission = (
   ctx: UserPermissionContext,
-  key: PermissionKey
+  key: PermissionKey,
 ): boolean => ctx.permissions.has(key);

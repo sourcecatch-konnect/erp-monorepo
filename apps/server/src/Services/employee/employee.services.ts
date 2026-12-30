@@ -339,14 +339,20 @@ export const updateEmployeeService = async (
 export const resetEmployeePasswordService = async (
   id: string,
   password: string,
-) =>
-  orNotFound(
+) => {
+  const user = await orNotFound(
     db.user.update({
       where: { id },
-      data: { password: await bcrypt.hash(password, SALT_ROUNDS) },
+      data: {
+        password: await bcrypt.hash(password, SALT_ROUNDS),
+        sessionVersion: { increment: 1 },
+      },
       select: employeeSelect,
     }),
   );
+  invalidateUser(id);
+  return user;
+};
 
 export const updateEmployeeStatusService = async (
   id: string,

@@ -1,5 +1,6 @@
 import {
   IconActivity,
+  IconAlertTriangle,
   IconChecklist,
   IconClipboardList,
   IconDatabase,
@@ -110,6 +111,18 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/lorry-receipts/unloading-report",
         icon: IconFileBarcode,
         permission: PERMS.LORRY_RECEIPT.VIEW,
+      },
+      {
+        title: "Damage Claims",
+        href: "/claims",
+        icon: IconAlertTriangle,
+        permission: PERMS.CLAIM.VIEW,
+      },
+      {
+        title: "Customer Care Workbench",
+        href: "/customer-care",
+        icon: IconMessageReport,
+        permission: PERMS.CUSTOMER_CARE.VIEW,
       },
       {
         title: "VP Management",
@@ -272,6 +285,11 @@ export const NAV_SECTIONS: NavSection[] = [
             permission: PERMS.MASTERS.RAILWAY_FREIGHT.VIEW,
           },
           { title: "Wagons", href: "/masters/wagons", permission: PERMS.MASTERS.WAGON.VIEW },
+          {
+            title: "Detention Slabs",
+            href: "/masters/detention-slab",
+            permission: PERMS.MASTERS.DETENTION_SLAB.VIEW,
+          },
           // Goods & spares
           { title: "Goods", href: "/masters/goods", permission: PERMS.MASTERS.GOODS.VIEW },
           {
@@ -305,6 +323,42 @@ export const NAV_SECTIONS: NavSection[] = [
     // and addresses; only the menu grouping (and two shorter names) changed.
     label: "Finance",
     items: [
+      {
+        title: "Provider Outstanding",
+        href: "/accounts/service-provider-outstanding",
+        icon: IconChartBar,
+        permission: PERMS.WORKSHOP.SERVICEBILL_VIEW,
+      },
+      {
+        title: "Unbilled Services",
+        href: "/accounts/unbilled-services",
+        icon: IconChartBar,
+        permission: PERMS.WORKSHOP.SERVICEBILL_VIEW,
+      },
+      {
+        title: "Repair Reconciliation",
+        href: "/accounts/job-card-reconciliation",
+        icon: IconChartBar,
+        permission: PERMS.LEDGER.VIEW,
+      },
+      {
+        title: "Job Card Finance Audit",
+        href: "/accounts/job-card-audit",
+        icon: IconChartBar,
+        permission: PERMS.LEDGER.VIEW,
+      },
+      {
+        title: "Repair Cost Report",
+        href: "/accounts/job-card-repair-costs",
+        icon: IconChartBar,
+        permission: PERMS.WORKSHOP.JOBCARD_VIEW,
+      },
+      {
+        title: "Job Cards",
+        href: "/workshop/job-cards",
+        icon: IconSettings,
+        permission: PERMS.WORKSHOP.JOBCARD_VIEW,
+      },
       {
         title: "Billing & Receipts",
         icon: IconFileInvoice,
@@ -405,6 +459,12 @@ export const NAV_SECTIONS: NavSection[] = [
             permission: PERMS.LEDGER.VIEW,
           },
         ],
+      },
+      {
+        title: "Finance Manager Workbench",
+        href: "/finance/workbench",
+        icon: IconChecklist,
+        permission: PERMS.FINANCE_WORKFLOW.VIEW,
       },
     ],
   },

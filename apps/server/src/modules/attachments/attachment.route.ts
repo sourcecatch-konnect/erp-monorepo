@@ -11,10 +11,12 @@ import { sendOk } from "../_shared/response.js";
 import {
   completeUpload,
   createAttachment,
+  getAttachment,
   getDownloadUrl,
   listByEntity,
   removeAttachment,
 } from "./attachment.service.js";
+import { assertAttachmentEntityAccess } from "./attachment-access.js";
 
 const router = Router();
 
@@ -27,7 +29,17 @@ router.post("/", can(PERMS.ATTACHMENTS.CREATE), async (req, res) => {
   const userId = req.user?.userId;
   if (!userId) throw new BadRequestError("User context is missing");
 
-  const { attachment, uploadUrl } = await createAttachment(parsed.data, userId);
+  const scope = await assertAttachmentEntityAccess(
+    req,
+    parsed.data.entityType,
+    parsed.data.entityId,
+  );
+  const { attachment, uploadUrl } = await createAttachment(
+    parsed.data,
+    userId,
+    {},
+    scope.branchId,
+  );
 
   return sendOk(
     res,
@@ -42,8 +54,14 @@ router.post(
   "/:id/complete",
   can(PERMS.ATTACHMENTS.CREATE),
   async (req, res) => {
-    const attachment = await completeUpload(req.params.id as string);
-    return sendOk(res, attachment);
+    const attachment = await getAttachment(req.params.id as string);
+    await assertAttachmentEntityAccess(
+      req,
+      attachment.entityType,
+      attachment.entityId,
+    );
+    const completed = await completeUpload(req.params.id as string);
+    return sendOk(res, completed);
   },
 );
 
@@ -52,6 +70,11 @@ router.get("/", can(PERMS.ATTACHMENTS.VIEW), async (req, res) => {
   const parsed = listAttachmentsQuerySchema.safeParse(req.query);
   if (!parsed.success) throw new ValidationError(parsed.error.flatten());
 
+  await assertAttachmentEntityAccess(
+    req,
+    parsed.data.entityType,
+    parsed.data.entityId,
+  );
   const data = await listByEntity(parsed.data.entityType, parsed.data.entityId);
   return sendOk(res, data);
 });
@@ -61,6 +84,12 @@ router.get(
   "/:id/download",
   can(PERMS.ATTACHMENTS.DOWNLOAD),
   async (req, res) => {
+    const attachment = await getAttachment(req.params.id as string);
+    await assertAttachmentEntityAccess(
+      req,
+      attachment.entityType,
+      attachment.entityId,
+    );
     const downloadUrl = await getDownloadUrl(req.params.id as string);
     return sendOk(res, { downloadUrl });
   },
@@ -68,6 +97,12 @@ router.get(
 
 // Soft-delete + remove the S3 object.
 router.delete("/:id", can(PERMS.ATTACHMENTS.DELETE), async (req, res) => {
+  const attachment = await getAttachment(req.params.id as string);
+  await assertAttachmentEntityAccess(
+    req,
+    attachment.entityType,
+    attachment.entityId,
+  );
   await removeAttachment(req.params.id as string);
   return sendOk(res, { success: true });
 });

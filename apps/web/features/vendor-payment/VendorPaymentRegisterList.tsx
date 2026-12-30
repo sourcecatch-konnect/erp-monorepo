@@ -22,6 +22,7 @@ import { vendorPaymentApi } from "./vendor-payment.service";
 import {
   LoadMoreFooter,
   SkeletonTableRows,
+  VENDOR_PAYMENT_TYPE_LABELS,
   VendorPaymentStatusBadge,
   money,
 } from "./vendor-payment.ui";
@@ -132,9 +133,11 @@ export function VendorPaymentRegisterList() {
                       onClick={() => router.push(`/accounts/vendor-payments/${slip.id}`)}
                     >
                       <TableCell className="font-medium">{slip.slipNumber}</TableCell>
-                      <TableCell className="text-sm">{slip.type}</TableCell>
                       <TableCell className="text-sm">
-                        {slip.transport?.name ?? slip.labour?.name ?? "—"}
+                        {VENDOR_PAYMENT_TYPE_LABELS[slip.type]}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {slip.transport?.name ?? slip.labour?.name ?? slip.serviceBill?.serviceProvider.name ?? "—"}
                       </TableCell>
                       <TableCell className="text-sm">{slip.branch?.name ?? "—"}</TableCell>
                       <TableCell>

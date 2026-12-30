@@ -5,15 +5,15 @@ same code as production, with one setting changed and its own database.
 
 ## What changes when `APP_ENVIRONMENT=training`
 
-| Area | Behaviour on the training copy |
-| --- | --- |
-| Email (SES) | Not sent. Notification deliveries are marked *skipped*; account emails log one line instead. |
-| WhatsApp | Not sent (same as email). In-app notifications still work. Template submit / delete to Meta is refused with a message. |
-| E-way bill portal | Behaves as "not set up": no calls to WhiteBooks/NIC. |
-| OneLap GPS | No calls; live tracking stays empty. |
-| Top bar | Shows a **Training environment** badge (web: `NEXT_PUBLIC_APP_ENVIRONMENT=training`). |
-| Training menu | Adds **Practice missions** (`/training/missions`). |
-| Demo seed / reset | `pnpm training:seed` and `pnpm training:reset` only run here. |
+| Area              | Behaviour on the training copy                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Email (SES)       | Not sent. Notification deliveries are marked _skipped_; account emails log one line instead.                           |
+| WhatsApp          | Not sent (same as email). In-app notifications still work. Template submit / delete to Meta is refused with a message. |
+| E-way bill portal | Behaves as "not set up": no calls to WhiteBooks/NIC.                                                                   |
+| OneLap GPS        | No calls; live tracking stays empty.                                                                                   |
+| Top bar           | Shows a **Training environment** badge (web: `NEXT_PUBLIC_APP_ENVIRONMENT=training`).                                  |
+| Training menu     | Adds **Practice missions** (`/training/missions`).                                                                     |
+| Demo seed / reset | `pnpm training:seed` and `pnpm training:reset` only run here.                                                          |
 
 Code: `apps/server/src/lib/environment.ts`, and the guards in
 `notifications/providers.ts`, `notifications/whatsapp.templates.ts`,
@@ -54,7 +54,7 @@ report what confuses them. It has its own switches (`FEEDBACK_ENABLED`,
    ```
    (`NEXT_PUBLIC_*` values are baked in at build time: build the training
    web app separately.)
-5. **First load:**
+5. **First load:** set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` in the training server environment (unique password, at least 16 characters), then:
    ```bash
    cd apps/server
    pnpm db:deploy            # apply all migrations
@@ -86,9 +86,9 @@ nightly reset.
 - Role **Rail Operations (Demo)** for `trainee.rail`: VP schedule, MR/RR, VP
   loading, rake, GRN and delivery challan actions. None of the five standard
   roles holds rail permissions, so without it only Admin could practise rail.
-- seed-admin's own login (`admin@sktranslines.com`, default password) also
-  exists on the training copy; change its password after the first load if
-  the training copy is reachable from outside.
+- The bootstrap admin login is created from the one-time environment values
+  above. Remove `ADMIN_BOOTSTRAP_PASSWORD` after first load; seed-admin will
+  not reset or print that credential on subsequent runs.
 
 ## Nightly reset
 

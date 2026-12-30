@@ -40,6 +40,7 @@ model User {
   middleName                  String?
   lastName                    String
   email                       String      @unique
+  sessionVersion              Int         @default(0)
   companyId                   String
   branchId                    String
   roleId                      String
@@ -63,6 +64,10 @@ model User {
   userBranches              UserBranch[]
   trainingProgress          TrainingProgress[]
   trainingQuizAttempts      TrainingQuizAttempt[]
+  createdWorkflowCases      WorkflowCase[]      @relation("CreatedWorkflowCases")
+  assignedWorkflowCases     WorkflowCase[]      @relation("AssignedWorkflowCases")
+  approvedWorkflowCases     WorkflowCase[]      @relation("ApprovedWorkflowCases")
+  workflowCaseEvents        WorkflowCaseEvent[] @relation("WorkflowCaseEventActor")
 
   branch  Branch  @relation(fields: [branchId], references: [id])
   company Company @relation(fields: [companyId], references: [id])
@@ -117,10 +122,13 @@ model User {
   updatedRailBranchGRNs   RailBranchGRN[] @relation("UpdatedRailBranchGRNs")
   submittedRailBranchGRNs RailBranchGRN[] @relation("SubmittedRailBranchGRNs")
 
-  createdDeliveryChallans   DeliveryChallan[] @relation("CreatedDeliveryChallans")
-  updatedDeliveryChallans   DeliveryChallan[] @relation("UpdatedDeliveryChallans")
-  issuedDeliveryChallans    DeliveryChallan[] @relation("IssuedDeliveryChallans")
-  cancelledDeliveryChallans DeliveryChallan[] @relation("CancelledDeliveryChallans")
+  createdDeliveryChallans   DeliveryChallan[]                @relation("CreatedDeliveryChallans")
+  createdDetentionSlabs     DetentionSlab[]                  @relation("CreatedDetentionSlabs")
+  updatedDeliveryChallans   DeliveryChallan[]                @relation("UpdatedDeliveryChallans")
+  issuedDeliveryChallans    DeliveryChallan[]                @relation("IssuedDeliveryChallans")
+  filedDeliveryChallanAcks  DeliveryChallanAcknowledgement[] @relation("FiledDeliveryChallanAcks")
+  approvedDeliveryChallans  DeliveryChallanApproval[]        @relation("ApprovedDeliveryChallans")
+  cancelledDeliveryChallans DeliveryChallan[]                @relation("CancelledDeliveryChallans")
 
   createdRailRakeOperations   RailRakeOperation[]     @relation("CreatedRailRakeOperations")
   updatedRailRakeOperations   RailRakeOperation[]     @relation("UpdatedRailRakeOperations")
@@ -212,6 +220,14 @@ model User {
 
   passwordResetTokens PasswordResetToken[]
   cashAccountOpenings CashAccountOpening[] @relation("CashAccountOpeningUpdatedBy")
+
+  createdClaims          Claim[]         @relation("CreatedClaims")
+  updatedClaims          Claim[]         @relation("UpdatedClaims")
+  settledClaims          Claim[]         @relation("SettledClaims")
+  approvedClaimSettles   Claim[]         @relation("ApprovedClaimSettlements")
+  requestedClaimSettles  Claim[]         @relation("RequestedClaimSettlements")
+  createdClaimRecoveries ClaimRecovery[] @relation("CreatedClaimRecoveries")
+  claimEvents            ClaimEvent[]    @relation("ClaimEventActor")
 }
 
 /// Single-use, time-limited tokens for the "forgot password" flow. Only the
@@ -265,6 +281,7 @@ model Company {
   users             User[]
   bills             Bill[]
   receipts          Receipt[]
+  workflowCases     WorkflowCase[]
 
   @@index([cityId])
   @@index([stateId])
@@ -329,6 +346,7 @@ model Branch {
   driverSalaryRuns     DriverSalaryRun[]
   driverSalaryAdvances DriverSalaryAdvance[]
   driverPayouts        DriverPayout[]
+  claims               Claim[]
   purchaseOrders       PurchaseOrder[]
   spareInwards         SpareInward[]
   spareBatches         SpareBatch[]
@@ -338,6 +356,7 @@ model Branch {
   serviceBills         ServiceBill[]
   replacementLists     ReplacementList[]
   replacementInwards   ReplacementInward[]
+  workflowCases        WorkflowCase[]
 
   @@index([name])
   @@index([cityId])
@@ -580,6 +599,7 @@ model UserNotificationSubscription {
 }
 
 model Vehicle {
+  maintenanceHold Boolean @default(false)
   id                 String        @id @default(cuid())
   vehicleNumber      String        @unique
   createdAt          DateTime      @default(now())
@@ -682,6 +702,7 @@ model Customer {
   cityId                  String
   stateId                 String
   agreements              Agreement[]        @relation("CustomerAgreements")
+  detentionSlabs          DetentionSlab[]    @relation("CustomerDetentionSlabs")
   city                    City               @relation(fields: [cityId], references: [id])
   state                   State              @relation(fields: [stateId], references: [id])
   locations               CustomerLocation[]
@@ -697,6 +718,8 @@ model Customer {
   cashReceivables         CashReceivable[]
   ledgerEntries           LedgerEntry[]
   ledger                  Ledger?
+  claims                  Claim[]
+  workflowCases           WorkflowCase[]
 
   @@index([name])
   @@index([cityId])
@@ -738,6 +761,94 @@ model DetentionRate {
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
   agreement    Agreement         @relation(fields: [agreementId], references: [id], onDelete: Cascade)
+}
+
+/// Broker detention slab (DC / LDC). Replaces the agreement-scoped
+/// `DetentionRate` for the payable side: slabs are negotiated per broker, and
+/// the same broker can have different terms per vehicle type and freight band.
+/// Matching is most-specific-wins — see `detention.service.ts` `pickSlab`.
+model DetentionSlab {
+  id   String @id @default(cuid())
+  name String
+
+  /// All four scopes are optional. `null` means "applies to any", so a single
+  /// house slab needs no rows filled in and a broker-specific one overrides it.
+  transportId   String?
+  customerId    String?
+  vehicleTypeId String?
+
+  /// Freight band the challan must fall in, inclusive. Paise.
+  freightFromPaise BigInt?
+  freightToPaise   BigInt?
+
+  basis DetentionBasis @default(DAY)
+
+  /// DAY basis. Two independent rules: a 2-day detention with both set is free.
+  firstDayFree Boolean @default(false)
+  lastDayFree  Boolean @default(false)
+
+  /// HOUR basis: free window, then whole blocks of `blockHours` (spec uses 24).
+  freeHours  Int?
+  blockHours Int?
+
+  /// Tie-break when several slabs match equally well. Higher wins.
+  priority Int @default(0)
+
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+
+  isActive  Boolean   @default(true)
+  deletedAt DateTime?
+
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  transport   Transport?   @relation("TransportDetentionSlabs", fields: [transportId], references: [id], onDelete: Restrict)
+  customer    Customer?    @relation("CustomerDetentionSlabs", fields: [customerId], references: [id], onDelete: Restrict)
+  vehicleType VehicleType? @relation("VehicleTypeDetentionSlabs", fields: [vehicleTypeId], references: [id], onDelete: Restrict)
+  createdBy   User         @relation("CreatedDetentionSlabs", fields: [createdById], references: [id], onDelete: Restrict)
+
+  bands DetentionSlabBand[]
+
+  @@index([deletedAt, isActive, transportId])
+  @@index([customerId])
+  @@index([vehicleTypeId])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+/// One stacked tier of a slab. Tiers are consumed bottom-up over the
+/// *chargeable* units (after free days/hours), so 4 chargeable days against
+/// bands [1-2 @1000, 3+ @1500] costs 2x1000 + 2x1500 — not 4x1500.
+model DetentionSlabBand {
+  id     String        @id @default(cuid())
+  slabId String
+  slab   DetentionSlab @relation(fields: [slabId], references: [id], onDelete: Cascade)
+
+  /// 1-based, inclusive. `toUnit` null = open-ended ("from the 3rd day").
+  fromUnit  Int
+  toUnit    Int?
+  ratePaise BigInt
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// One band may start at a given unit per slab — stops overlapping tiers,
+  /// which would otherwise make the charge depend on row order.
+  @@unique([slabId, fromUnit])
+  @@index([slabId])
+}
+
+enum DeliveryChallanPaymentBy {
+  COMPANY
+  CLIENT
+  TRANSPORTER
+  CASH
+}
+
+enum DetentionBasis {
+  DAY
+  HOUR
 }
 
 model Route {
@@ -829,6 +940,7 @@ model Driver {
   salaries           DriverSalary[]
   salaryAdvances     DriverSalaryAdvance[]
   payouts            DriverPayout[]
+  claimRecoveries    ClaimRecovery[]
 
   @@index([name])
 }
@@ -883,6 +995,7 @@ model Labour {
   jobCardServiceLines        JobCardServiceLine[]
   ledger                     Ledger?
   vendorPaymentSlips         VendorPaymentSlip[]
+  claimRecoveries            ClaimRecovery[]
 
   @@index([name])
   @@index([branchId])
@@ -996,6 +1109,8 @@ model Transport {
   lrgroups           LRGroup[]
   ledger             Ledger?
   vendorPaymentSlips VendorPaymentSlip[]
+  claimRecoveries    ClaimRecovery[]
+  detentionSlabs     DetentionSlab[]     @relation("TransportDetentionSlabs")
 
   @@index([name])
   @@index([cityId])
@@ -1380,6 +1495,11 @@ enum StockMovementType {
 /// voucher; external/sublet services are recorded here but billed later by
 /// a separate Service Bill (they carry no ledger entry of their own yet).
 model JobCard {
+  repairControlRequired Boolean @default(true)
+  repairControl JobCardRepairControl?
+  repairEvents JobCardRepairEvent[]
+  clientRequestId String? @unique
+  requestFingerprint String?
   id            String              @id @default(cuid())
   jobCardNumber String?             @unique
   fyCode        String
@@ -1422,11 +1542,43 @@ model JobCard {
   serviceLines JobCardServiceLine[]
   removedParts JobCardRemovedPart[]
 
+  @@index([branchId, status, outDateTime, id])
+  @@index([createdAt, id])
+  @@index([branchId, createdAt, id])
   @@index([branchId, status])
   @@index([vehicleId])
   @@index([fyCode])
   @@index([createdById])
   @@index([finalisedById])
+}
+
+model JobCardRepairControl {
+  jobCardId String @id
+  status String
+  version Int @default(1)
+  maintenanceReason String
+  replacementIntent String
+  inspection Json
+  release Json?
+  startedAt DateTime @default(now())
+  startedById String
+  clearedAt DateTime?
+  clearedById String?
+  jobCard JobCard @relation(fields: [jobCardId], references: [id], onDelete: Restrict)
+  @@index([status, jobCardId])
+}
+
+model JobCardRepairEvent {
+  id String @id @default(cuid())
+  jobCardId String
+  clientRequestId String @unique
+  requestFingerprint String
+  action String
+  actorId String
+  details Json
+  createdAt DateTime @default(now())
+  jobCard JobCard @relation(fields: [jobCardId], references: [id], onDelete: Restrict)
+  @@index([jobCardId, createdAt, id])
 }
 
 model JobCardPartLine {
@@ -1470,8 +1622,9 @@ model JobCardServiceLine {
   serviceProvider SparePartSupplier @relation(fields: [serviceProviderId], references: [id], onDelete: Restrict)
   sparePart       SparePart         @relation(fields: [sparePartId], references: [id], onDelete: Restrict)
   mechanic        Labour?           @relation(fields: [mechanicId], references: [id], onDelete: SetNull)
-  serviceBillLine ServiceBillLine?
+  serviceBillLine ServiceBillLine[]
 
+  @@index([serviceProviderId, billedInServiceBillId])
   @@index([jobCardId])
   @@index([serviceProviderId])
   @@index([billedInServiceBillId])
@@ -1493,7 +1646,19 @@ enum TruckLocationStatus {
 /// visit). REUSABLE re-enters stock as a new batch at its original issue
 /// cost with a reversing entry; REPAIRABLE/SCRAP are logged only in v1.
 model JobCardRemovedPart {
+  lifecycleStatus RemovedPartLifecycleStatus @default(HELD)
+  version Int @default(1)
+  custodyLocation String?
+  provenanceReference String?
+  valuationSubmittedById String?
+  approvedById String?
+  approvedAt DateTime?
+  repairReference String?
+  repairReceivedAt DateTime?
+  lifecycleEvents JobCardRemovedPartEvent[]
   id                String               @id @default(cuid())
+  clientRequestId   String?              @unique
+  requestFingerprint String?
   jobCardId         String
   sparePartId       String
   relatedPartLineId String?
@@ -1516,6 +1681,34 @@ model JobCardRemovedPart {
 
   @@index([jobCardId])
   @@index([sparePartId])
+  @@index([jobCardId, createdAt, id])
+  @@index([relatedPartLineId])
+}
+
+enum RemovedPartLifecycleStatus {
+  HELD
+  IN_REPAIR
+  PENDING_APPROVAL
+  STOCKED
+  SCRAP_HELD
+  DISPOSAL_PENDING
+  DISPOSED
+}
+
+model JobCardRemovedPartEvent {
+  id String @id @default(cuid())
+  removedPartId String
+  clientRequestId String @unique
+  requestFingerprint String
+  action String
+  fromStatus String?
+  toStatus String
+  actorId String
+  reason String
+  details Json
+  createdAt DateTime @default(now())
+  removedPart JobCardRemovedPart @relation(fields: [removedPartId], references: [id], onDelete: Restrict)
+  @@index([removedPartId, createdAt, id])
 }
 
 enum RemovedPartCondition {
@@ -1565,7 +1758,10 @@ model ServiceBill {
 
   lines    ServiceBillLine[]
   payments ServiceBillPayment[]
+  paymentSlips VendorPaymentSlip[]
 
+  @@index([createdAt, id])
+  @@index([branchId, createdAt, id])
   @@index([branchId, status])
   @@index([serviceProviderId, status])
   @@index([fyCode])
@@ -1575,13 +1771,21 @@ model ServiceBill {
 model ServiceBillLine {
   id                   String @id @default(cuid())
   serviceBillId        String
-  jobCardServiceLineId String @unique
+  jobCardServiceLineId String?
   amountPaise          BigInt
+  discountPaise        BigInt @default(0)
+  netAmountPaise       BigInt @default(0)
+  jobCardIdSnapshot    String?
+  vehicleIdSnapshot    String?
+  serviceSnapshot      Json
 
   serviceBill        ServiceBill        @relation(fields: [serviceBillId], references: [id], onDelete: Cascade)
-  jobCardServiceLine JobCardServiceLine @relation(fields: [jobCardServiceLineId], references: [id], onDelete: Restrict)
+  jobCardServiceLine JobCardServiceLine? @relation(fields: [jobCardServiceLineId], references: [id], onDelete: SetNull)
 
+  @@unique([serviceBillId, jobCardServiceLineId])
+  @@index([jobCardServiceLineId])
   @@index([serviceBillId])
+  @@index([jobCardIdSnapshot])
 }
 
 enum ServiceBillStatus {
@@ -1732,9 +1936,14 @@ model ReplacementInwardLine {
 
 /// One disbursement against a POSTED ServiceBill. Partial-pay aware — a bill
 /// accumulates payments until ServiceBill.paidAmountPaise == netAmountPaise.
-/// Independent of the Vendor Payment 3-stage engine for now (a dedicated,
-/// quick path); may later be superseded by a `type = JOBCARD` slip there.
+/// Legacy direct settlements remain readable. New settlements use JOBCARD
+/// VendorPaymentSlip disbursements and update the same settled bill balance.
 model ServiceBillPayment {
+  reversedAt DateTime?
+  reversedById String?
+  reversalReason String?
+  reversalJournalEntryId String? @unique
+  reversalJournalEntry JournalEntry? @relation("LegacyServicePaymentReversal", fields: [reversalJournalEntryId], references: [id], onDelete: Restrict)
   id              String      @id @default(cuid())
   serviceBillId   String
   paidPaise       BigInt
@@ -1882,17 +2091,18 @@ model OrderEvent {
 }
 
 model VehicleType {
-  id               String       @id @default(cuid())
-  code             String       @unique
+  id               String          @id @default(cuid())
+  code             String          @unique
   name             String
   freightRangeFrom Int?
   freightRangeTo   Int?
-  isActive         Boolean      @default(true)
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
+  isActive         Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
   orders           Order[]
   rateMatrices     RateMatrix[]
   vehicles         Vehicle[]
+  detentionSlabs   DetentionSlab[] @relation("VehicleTypeDetentionSlabs")
 
   @@index([name])
 }
@@ -2054,6 +2264,7 @@ model LorryReceipt {
   billableCharges LRCharge[]
   billLines       BillLine[]
   billLinks       BillLorryReceipt[]
+  claims          Claim[]
 
   createdBy         User              @relation("CreatedLR", fields: [createdById], references: [id])
   group             LRGroup           @relation(fields: [groupId], references: [id])
@@ -2085,6 +2296,7 @@ model LRGoods {
   height         Float?
   grnGoods       GRNGoods[]
   ackItems       LRAcknowledgementItem[]
+  claimItems     ClaimItem[]
   createdAt      DateTime                @default(now())
   updatedAt      DateTime                @updatedAt
   lorryReceipt   LorryReceipt            @relation(fields: [lorryReceiptId], references: [id])
@@ -2344,6 +2556,7 @@ model BillCreditNote {
   // two-step order as Bill.journalEntryId / Receipt.journalEntryId.
   journalEntryId String?       @unique
   journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: SetNull)
+  claim          Claim?
 
   @@index([billId])
   @@index([customerId])
@@ -2480,6 +2693,7 @@ model ReceiptAllocation {
 
   receipt Receipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   bill    Bill    @relation(fields: [billId], references: [id], onDelete: Restrict)
+  claim   Claim?
 
   @@unique([receiptId, billId])
   @@index([billId])
@@ -3217,6 +3431,8 @@ model Ledger {
   vendorPaymentDisbursements VendorPaymentDisbursement[]
   driverSalaryAdvances       DriverSalaryAdvance[]
   driverPayouts              DriverPayout[]
+  claimSettlements           Claim[]
+  claimRecoveryReceipts      ClaimRecovery[]             @relation("ClaimRecoveryReceivedInto")
   driver                     Driver?                     @relation(fields: [driverId], references: [id], onDelete: Restrict)
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt
@@ -3229,11 +3445,12 @@ model Ledger {
 }
 
 /// Vendor-payment engine: Slip -> Approval -> Disbursement. This phase covers
-/// TRANSPORTER and HAMALI; LDC_BROKER and JOBCARD reuse the same tables later.
+/// TRANSPORTER, HAMALI, LDC_BROKER and JOBCARD share these tables.
 /// DRAFT / PENDING_APPROVAL never touch the ledger. Approval posts the accrual
 /// (Dr expense/detention, Cr recoveries + party payable) atomically with the
 /// status flip. Each disbursement is a separate settlement voucher against the
-/// same party-payable reference.
+/// same party-payable reference. JOBCARD approval skips accrual because its
+/// service bill already posted expense/payable; disbursement settles that bill.
 model VendorPaymentSlip {
   id         String            @id @default(cuid())
   slipNumber String            @unique
@@ -3241,11 +3458,12 @@ model VendorPaymentSlip {
   branchId   String
   fyCode     String
 
-  // Exactly one of transportId / labourId is set for the current types
-  // (TRANSPORTER, HAMALI) — DB-enforced by VendorPaymentSlip_one_payee_chk
+  // Exactly one of transportId / labourId / serviceBillId is set.
+  // JOBCARD resolves its provider through the bill; the check is DB-enforced.
   // (see the hand-authored migration).
   transportId String?
   labourId    String?
+  serviceBillId String?
 
   grossPayablePaise    BigInt @default(0)
   totalDeductionsPaise BigInt @default(0)
@@ -3276,6 +3494,7 @@ model VendorPaymentSlip {
   branch              Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
   transport           Transport?    @relation(fields: [transportId], references: [id], onDelete: Restrict)
   labour              Labour?       @relation(fields: [labourId], references: [id], onDelete: Restrict)
+  serviceBill         ServiceBill?  @relation(fields: [serviceBillId], references: [id], onDelete: Restrict)
   accrualJournalEntry JournalEntry? @relation(fields: [accrualJournalEntryId], references: [id], onDelete: SetNull)
   createdBy           User          @relation("CreatedVendorPaymentSlips", fields: [createdById], references: [id], onDelete: Restrict)
   approvedBy          User?         @relation("ApprovedVendorPaymentSlips", fields: [approvedById], references: [id], onDelete: SetNull)
@@ -3290,6 +3509,7 @@ model VendorPaymentSlip {
   @@index([type, status])
   @@index([transportId])
   @@index([labourId])
+  @@index([serviceBillId])
   @@index([approvedById])
   @@index([createdById])
 }
@@ -3315,6 +3535,26 @@ model VendorPaymentSlipLine {
   stationeryPaise BigInt @default(0)
   netPaise        BigInt @default(0)
 
+  // LDC_BROKER deduction heads (phase L4). The approver rules on each of
+  // these on the DC approval; the slip is where they become money. Parking,
+  // labour and other are the broker's own charges and add to the payable;
+  // shortage is recovered from him, like damage above.
+  parkingPaise  BigInt @default(0)
+  labourPaise   BigInt @default(0)
+  otherPaise    BigInt @default(0)
+  shortagePaise BigInt @default(0)
+
+  // LDC_BROKER only — how the detention figure was arrived at, snapshotted at
+  // slip time. Slabs are editable and soft-deleted, so a paid slip must carry
+  // its own working or it becomes unexplainable (spec STEP 18).
+  detentionDays         Int?
+  detentionSlabId       String?
+  detentionSlabName     String?
+  /**
+   * What the broker billed, when it differed from the slab.
+   */
+  claimedDetentionPaise BigInt?
+
   createdAt DateTime @default(now())
 
   slip VendorPaymentSlip @relation(fields: [slipId], references: [id], onDelete: Cascade)
@@ -3329,10 +3569,16 @@ model VendorPaymentSlipLine {
 /// One settlement voucher per payment against a slip. clientRequestId makes a
 /// retried disbursement request a no-op instead of a duplicate payment.
 model VendorPaymentDisbursement {
+  reversedAt DateTime?
+  reversedById String?
+  reversalReason String?
+  reversalJournalEntryId String? @unique
+  reversalJournalEntry JournalEntry? @relation("JobCardSettlementReversal", fields: [reversalJournalEntryId], references: [id], onDelete: Restrict)
   id     String @id @default(cuid())
   slipId String
 
   paidPaise   BigInt
+  tdsPaise    BigInt @default(0)
   mode        PaymentMode
   paidAt      DateTime
   referenceNo String?
@@ -3356,6 +3602,8 @@ model VendorPaymentDisbursement {
 
 /// Voucher header. A voucher is N balanced JournalLine rows sharing this row.
 model JournalEntry {
+  reversedLegacyServicePayment ServiceBillPayment? @relation("LegacyServicePaymentReversal")
+  reversedJobCardSettlement VendorPaymentDisbursement? @relation("JobCardSettlementReversal")
   id            String        @id @default(cuid())
   voucherType   VoucherType
   voucherNumber String
@@ -3412,6 +3660,8 @@ model JournalEntry {
   driverSalaryRun           DriverSalaryRun?
   driverSalaryAdvance       DriverSalaryAdvance?
   driverPayout              DriverPayout?
+  claimRecovery             ClaimRecovery?
+  claimSettlement           Claim?
 
   @@unique([voucherType, sourceType, sourceId])
   @@unique([voucherType, voucherNumber])
@@ -4007,9 +4257,16 @@ model DeliveryChallan {
 
   freightAmount BigInt?
   advanceAmount BigInt?
-  paymentBy     String?
+  /// Who bears the last-mile freight. Drives whether the challan becomes a
+  /// broker payable at all.
+  paymentBy     DeliveryChallanPaymentBy?
 
   loadingAt DateTime
+
+  /// Separate from `loadingAt`: the date the truck was reported for this
+  /// challan. Detention counts from the earliest of this, `loadingAt` and
+  /// every linked LR's own reporting date.
+  reportDate DateTime?
 
   supervisorId String?
   supervisor   Labour? @relation("DeliveryChallanSupervisor", fields: [supervisorId], references: [id], onDelete: SetNull)
@@ -4037,6 +4294,9 @@ model DeliveryChallan {
   updatedAt DateTime @updatedAt
 
   items DeliveryChallanItem[]
+
+  acknowledgements DeliveryChallanAcknowledgement[]
+  approval         DeliveryChallanApproval?
 
   @@index([railRakeId, status])
   @@index([sourceBranchId, status])
@@ -4071,8 +4331,138 @@ model DeliveryChallanItem {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  ackItems DeliveryChallanAckItem[]
+
   @@unique([deliveryChallanId, branchGrnItemId])
   @@index([branchGrnItemId])
+}
+
+/// The broker's account of how a delivery challan went — his claim.
+///
+/// **One row per challan.** An earlier design kept a second, parallel
+/// acknowledgement from SK's own godown supervisor so an approver could
+/// compare the two (CONTEXT.md §5.2). That was dropped on 2026-11-07: the
+/// supervisor is a `Labour` record, not an ERP user, so SK's side was always
+/// going to be typed by the same staff who type the broker's. SK's own
+/// account of the delivery is already held by `DeliveryChallan.supervisorId`
+/// (the Labour supervisor who ran the unloading) and the LR's `reportedAt` /
+/// `unloadingAt`. The control on an inflated claim is now the **slab
+/// ceiling** — the broker is paid `min(claimed, slab)` — not a comparison.
+///
+/// The broker never logs in; staff transcribe his bill and email.
+///
+/// Nothing here posts to the ledger. An acknowledgement is evidence; the
+/// money is accrued later, once, by the vendor-payment slip (decision Q9).
+model DeliveryChallanAcknowledgement {
+  id        String @id @default(cuid())
+  challanId String @unique
+
+  /// Dates that drive the detention window once this ack is the approved one
+  /// (decision Q18). Named for what the engine consumes rather than for the
+  /// legacy screen's labels, so the mapping cannot be misread:
+  /// `reportingDate` starts the clock, `unloadingDate` stops it.
+  reportingDate  DateTime?
+  unloadingDate  DateTime?
+  /// Recorded for the audit trail; not an input to the detention window.
+  collectionDate DateTime?
+
+  /// What this party claims is owed. Captured here as evidence only — these
+  /// do not reach the payable until the deduction-head work (L4) wires the
+  /// approved figures into the slip. Paise.
+  claimedDetentionDays  Int?
+  claimedDetentionPaise BigInt?
+  parkingPaise          BigInt?
+  otherPaise            BigInt?
+  labourPaise           BigInt?
+  damagePaise           BigInt?
+
+  remarks String?
+
+  /// Proof of delivery filed with this acknowledgement.
+  podAttachmentId String?
+
+  filedById String
+  filedAt   DateTime @default(now())
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  challan    DeliveryChallan          @relation(fields: [challanId], references: [id], onDelete: Cascade)
+  filedBy    User                     @relation("FiledDeliveryChallanAcks", fields: [filedById], references: [id], onDelete: Restrict)
+  items      DeliveryChallanAckItem[]
+  /// Set when an approver has accepted this acknowledgement.
+  acceptedBy DeliveryChallanApproval? @relation("AcceptedDeliveryChallanAck")
+
+  @@index([challanId])
+}
+
+/// Per-LR quantities on one acknowledgement. Shortage is derived
+/// (`totalQty - receivedQty`), never stored, so it cannot drift from the
+/// numbers it comes from.
+model DeliveryChallanAckItem {
+  id    String @id @default(cuid())
+  ackId String
+
+  /// The challan line this covers, and its LR number snapshotted alongside so
+  /// the ack stays readable if the line is ever detached.
+  challanItemId    String
+  lrNumberSnapshot String
+
+  totalQty    Int
+  receivedQty Int
+  damageQty   Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ack         DeliveryChallanAcknowledgement @relation(fields: [ackId], references: [id], onDelete: Cascade)
+  challanItem DeliveryChallanItem            @relation(fields: [challanItemId], references: [id], onDelete: Restrict)
+
+  @@unique([ackId, challanItemId])
+  @@index([ackId])
+}
+
+/// The approver's ruling on a delivery challan: which acknowledgement is
+/// trusted, and the figures that follow from it.
+///
+/// One per challan. Required before a challan can be detention-calculated or
+/// paid (decision Q8) — except for challans grandfathered in by the cutover
+/// date, which predate the requirement (decision Q10).
+///
+/// Posts nothing (decision Q9). It produces amounts; the vendor-payment slip
+/// remains the single accrual point.
+model DeliveryChallanApproval {
+  id        String @id @default(cuid())
+  challanId String @unique
+
+  /// The broker acknowledgement this approval ruled on. Unique: an
+  /// acknowledgement can be the accepted one at most once, which follows
+  /// from there being one approval per challan.
+  acceptedAckId String @unique
+
+  /// The approved figures. Editable by the approver, defaulted from the
+  /// accepted acknowledgement. Paise. These feed the payable in L4; today
+  /// only the dates are consumed (by the detention engine, via Q18).
+  approvedDetentionDays Int?
+  approvedParkingPaise  BigInt?
+  approvedOtherPaise    BigInt?
+  approvedLabourPaise   BigInt?
+  approvedDamagePaise   BigInt?
+  approvedShortagePaise BigInt?
+
+  remarks String?
+
+  approvedById String
+  approvedAt   DateTime @default(now())
+  version      Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  challan     DeliveryChallan                @relation(fields: [challanId], references: [id], onDelete: Cascade)
+  acceptedAck DeliveryChallanAcknowledgement @relation("AcceptedDeliveryChallanAck", fields: [acceptedAckId], references: [id], onDelete: Restrict)
+  approvedBy  User                           @relation("ApprovedDeliveryChallans", fields: [approvedById], references: [id], onDelete: Restrict)
+
+  @@index([challanId])
 }
 
 enum DeliveryVehicleMode {
@@ -4355,6 +4745,15 @@ enum AntivirusStatus {
   FAILED
 }
 
+enum WorkflowCaseStatus {
+  OPEN
+  IN_PROGRESS
+  PENDING_REVIEW
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
 enum PermissionEffect {
   GRANT
   DENY
@@ -4551,6 +4950,10 @@ enum JournalSourceType {
   DRIVER_SALARY_ADVANCE
   DRIVER_PAYOUT
   OPENING_BALANCE
+  CLAIM_SETTLEMENT
+  CLAIM_RECOVERY
+  /// C6: a driver recovery deducted from his salary (Dr Driver / Cr DAMAGE_RECOVERY).
+  CLAIM_DEDUCTION
 }
 
 enum AllocationRefType {
@@ -4575,6 +4978,7 @@ enum VendorPaymentStatus {
 }
 
 enum VendorPaymentSourceType {
+  SERVICE_BILL
   /// Legacy per-LR transporter line (slips made before LR_GROUP).
   LR
   /// Transporter line for one truck (LR group) and all its LRs.
@@ -4582,6 +4986,10 @@ enum VendorPaymentSourceType {
   GRN_HAMALI
   RAIL_BRANCH_GRN
   VP_LOADING
+  /// One Local Delivery Challan paid to the last-mile broker.
+  DELIVERY_CHALLAN
+  /// Claims C7: an approved transporter recovery deducted on the slip (sourceId = ClaimRecovery.id).
+  CLAIM_RECOVERY
 }
 
 enum ReceiptPaymentMode {
@@ -5058,8 +5466,10 @@ model DriverSalaryRun {
   approvedBy   User?         @relation("ApprovedDriverSalaryRuns", fields: [approvedById], references: [id], onDelete: SetNull)
   cancelledBy  User?         @relation("CancelledDriverSalaryRuns", fields: [cancelledById], references: [id], onDelete: SetNull)
 
-  salaries DriverSalary[]
-  payouts  DriverPayout[]
+  salaries                DriverSalary[]
+  payouts                 DriverPayout[]
+  /// Driver recoveries someone took off this (draft) run — not re-attached to it.
+  deferredClaimRecoveries ClaimRecovery[] @relation("ClaimRecoveryDeferredFromRun")
 
   @@index([month])
   @@index([branchId, status])
@@ -5093,14 +5503,20 @@ model DriverSalary {
   /// like the balances: positive = reduces what we still owe him.
   otherPaymentsPaise   BigInt @default(0)
   previousBalancePaise BigInt @default(0)
+  /// Damage-claim recoveries deducted this month (C6): approved driver
+  /// recoveries attached to this line, plus their vouchers once the run is
+  /// approved. Part of what the driver owes, like the columns above.
+  damageRecoveryPaise  BigInt @default(0)
   netPaise             BigInt
 
   remarks   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  run    DriverSalaryRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-  driver Driver          @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  run             DriverSalaryRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  driver          Driver          @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  /// Driver recoveries deducted on this line.
+  claimRecoveries ClaimRecovery[]
 
   @@index([runId])
   @@index([driverId])
@@ -5400,4 +5816,307 @@ model FeedbackComment {
   feedback   Feedback            @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
 
   @@index([feedbackId, createdAt])
+}
+
+// ─── Claims / Damage Settlement (docs/CLAIMS_JIRA.md, Epic C) ───────────────
+
+enum ClaimType {
+  DAMAGE
+  SHORTAGE
+  LOSS
+}
+
+/// Where the claim came from. originRefId points at the source document.
+enum ClaimOrigin {
+  LR_ACK
+  GRN
+  RAIL_BRANCH_GRN
+  MANUAL
+}
+
+/// Who caused the damage: GRNDamagesBy's values (minus NONE), plus DRIVER and
+/// INSURED_EVENT (accident, fire, theft — recovered from insurance).
+enum ClaimCause {
+  TRANSPORTER
+  LABOUR
+  RAILWAY
+  CUSTOMER
+  DRIVER
+  INSURED_EVENT
+  UNKNOWN
+}
+
+enum ClaimStatus {
+  PENDING
+  ACTIVE
+  SETTLED
+  REJECTED
+  CANCELLED
+}
+
+/// How the customer was compensated (C4).
+enum ClaimSettlementMode {
+  /// They short-paid a bill: ReceiptAllocation.damageAmountPaise. No new voucher.
+  RECEIPT_DEDUCTION
+  /// A BillCreditNote on their bill. No new voucher.
+  CREDIT_NOTE
+  /// We paid them: Dr DAMAGE_DEDUCTION / Cr Cash-Bank.
+  PAID_SEPARATELY
+}
+
+enum ClaimRecoverySource {
+  INSURANCE
+  TRANSPORTER
+  DRIVER
+  LABOUR
+  RAILWAY
+  OTHER
+}
+
+enum ClaimRecoveryStatus {
+  FILED
+  APPROVED
+  RECEIVED
+  REJECTED
+}
+
+/// One damage/shortage event on one LR: what the customer claimed, what we
+/// settled, and what we recover from whoever caused it. Raised automatically
+/// from an LR acknowledgement or GRN with damage, or by hand (MANUAL).
+/// Branch = the LR's booking branch. Money in paise.
+model Claim {
+  id                 String      @id @default(cuid())
+  claimNumber        String      @unique
+  fyCode             String
+  claimDate          DateTime
+  branchId           String
+  lrId               String
+  /// Defaults to the LR's consignor; changed at assessment if the consignee claims.
+  customerId         String
+  claimType          ClaimType
+  origin             ClaimOrigin
+  /// LRAcknowledgement / GRN / RailBranchGRN id. Null for MANUAL.
+  originRefId        String?
+  /// Filled at assessment.
+  causedBy           ClaimCause?
+  damagedQty         Decimal     @default(0) @db.Decimal(14, 4)
+  shortageQty        Decimal     @default(0) @db.Decimal(14, 4)
+  goodsValuePaise    BigInt?
+  claimedAmountPaise BigInt      @default(0)
+  settledAmountPaise BigInt?
+  basisDescription   String?
+  status             ClaimStatus @default(PENDING)
+  settledAt          DateTime?
+  rejectedReason     String?
+  cancelReason       String?
+
+  /// Settlement (C4) — set together when the claim becomes SETTLED.
+  settlementMode            ClaimSettlementMode?
+  /// One allocation / credit note can settle only one claim.
+  receiptAllocationId       String?              @unique
+  creditNoteId              String?              @unique
+  settlementPaymentMode     PaymentMode?
+  settlementFundingLedgerId String?
+  settlementReferenceNo     String?
+  settlementNote            String?
+  settlementJournalEntryId  String?              @unique
+  settledById               String?
+  settlementApprovedById    String?
+  /// A settlement above the approval limit waits here (validated settle body)
+  /// until a second user with claim.approve approves or declines it.
+  pendingSettlement         Json?
+  settlementRequestedById   String?
+  settlementRequestedAt     DateTime?
+
+  version     Int       @default(1)
+  createdById String
+  updatedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  branch     Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  lr         LorryReceipt    @relation(fields: [lrId], references: [id], onDelete: Restrict)
+  customer   Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy  User            @relation("CreatedClaims", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy  User?           @relation("UpdatedClaims", fields: [updatedById], references: [id], onDelete: SetNull)
+  items      ClaimItem[]
+  recoveries ClaimRecovery[]
+  events     ClaimEvent[]
+
+  receiptAllocation       ReceiptAllocation? @relation(fields: [receiptAllocationId], references: [id], onDelete: SetNull)
+  creditNote              BillCreditNote?    @relation(fields: [creditNoteId], references: [id], onDelete: SetNull)
+  settlementFundingLedger Ledger?            @relation(fields: [settlementFundingLedgerId], references: [id], onDelete: Restrict)
+  settlementJournalEntry  JournalEntry?      @relation(fields: [settlementJournalEntryId], references: [id], onDelete: SetNull)
+  settledBy               User?              @relation("SettledClaims", fields: [settledById], references: [id], onDelete: SetNull)
+  settlementApprovedBy    User?              @relation("ApprovedClaimSettlements", fields: [settlementApprovedById], references: [id], onDelete: SetNull)
+  settlementRequestedBy   User?              @relation("RequestedClaimSettlements", fields: [settlementRequestedById], references: [id], onDelete: SetNull)
+
+  /// Keeps auto-create idempotent: one claim per source document per LR (a
+  /// branch GRN covers a whole wagon, so it raises one claim per LR on it).
+  /// MANUAL claims have a null originRefId, which Postgres never treats as equal.
+  @@unique([origin, originRefId, lrId])
+  @@index([branchId, status])
+  @@index([lrId])
+  @@index([customerId])
+  @@index([status, claimDate])
+}
+
+/// The damaged/short quantity per LR goods line. lrGoodsId is null when a GRN
+/// line can't be traced back to an LR goods row; goodsName is a snapshot.
+model ClaimItem {
+  id          String   @id @default(cuid())
+  claimId     String
+  lrGoodsId   String?
+  goodsName   String
+  damagedQty  Decimal  @default(0) @db.Decimal(14, 4)
+  shortageQty Decimal  @default(0) @db.Decimal(14, 4)
+  valuePaise  BigInt?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  claim   Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  lrGoods LRGoods? @relation(fields: [lrGoodsId], references: [id], onDelete: Restrict)
+
+  @@index([claimId])
+  @@index([lrGoodsId])
+}
+
+/// Money to recover from one responsible party; a claim can split its loss
+/// across several (e.g. 60% insurance + 40% broker). The FK matching `source`
+/// is set (transport / driver / labour); insurance and other use partyName.
+model ClaimRecovery {
+  id                   String              @id @default(cuid())
+  claimId              String
+  /// 1, 2, 3… per claim; the receipt voucher is numbered <claimNumber>/R<lineNo>.
+  lineNo               Int
+  source               ClaimRecoverySource
+  transportId          String?
+  driverId             String?
+  labourId             String?
+  partyName            String?
+  amountPaise          BigInt
+  status               ClaimRecoveryStatus @default(FILED)
+  /// Insurance claim no. / debit note no.
+  referenceNo          String?
+  remarks              String?
+  rejectedReason       String?
+  /// RECEIVED (C5): when, how and into which cash / bank ledger the money came.
+  receivedAt           DateTime?
+  receiptMode          PaymentMode?
+  receivedIntoLedgerId String?
+  /// DRIVER source (C6): the salary line it's deducted on. One line only, so
+  /// it can't be deducted twice; cleared when the run is cancelled.
+  driverSalaryId       String?
+  /// Taken off this draft run by hand — waits for the next run instead.
+  deferredFromRunId    String?
+  journalEntryId       String?             @unique
+  version              Int                 @default(1)
+  createdById          String
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  receivedIntoLedger Ledger?          @relation("ClaimRecoveryReceivedInto", fields: [receivedIntoLedgerId], references: [id], onDelete: Restrict)
+  /// A draft run can drop a driver line; the recovery then waits for the next run.
+  driverSalary       DriverSalary?    @relation(fields: [driverSalaryId], references: [id], onDelete: SetNull)
+  deferredFromRun    DriverSalaryRun? @relation("ClaimRecoveryDeferredFromRun", fields: [deferredFromRunId], references: [id], onDelete: SetNull)
+  claim              Claim            @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  transport          Transport?       @relation(fields: [transportId], references: [id], onDelete: Restrict)
+  driver             Driver?          @relation(fields: [driverId], references: [id], onDelete: Restrict)
+  labour             Labour?          @relation(fields: [labourId], references: [id], onDelete: Restrict)
+  journalEntry       JournalEntry?    @relation(fields: [journalEntryId], references: [id], onDelete: SetNull)
+  createdBy          User             @relation("CreatedClaimRecoveries", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([claimId, lineNo])
+  @@index([driverSalaryId])
+  @@index([status])
+  @@index([transportId])
+  @@index([driverId])
+}
+
+/// Claim timeline: one row per transition or notable change (same idea as
+/// OrderEvent). eventType values are typed in @skerp/validators.
+model ClaimEvent {
+  id         String       @id @default(cuid())
+  claimId    String
+  eventType  String
+  fromStatus ClaimStatus?
+  toStatus   ClaimStatus?
+  note       String?
+  payload    Json?
+  /// Null for system events (scheduled sweeps).
+  actorId    String?
+  createdAt  DateTime     @default(now())
+
+  claim Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  actor User? @relation("ClaimEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([claimId, createdAt])
+}
+
+/// Cross-team workflow tracking for Customer Care and Finance tasks that
+/// complement the transactional modules. Money movement, billing and LRs
+/// remain owned by their existing modules. `workflowKey` is a stable process
+/// key, while titles, names, recipients and process data come from live ERP
+/// records or user-entered configuration rather than example labels.
+model WorkflowCase {
+  id          String             @id @default(cuid())
+  workflowKey String
+  title       String
+  description String?
+  status      WorkflowCaseStatus @default(OPEN)
+  priority    String             @default("NORMAL")
+  companyId   String
+  branchId    String
+  customerId  String?
+  sourceType  String?
+  sourceId    String?
+  assignedToId String?
+  dueAt       DateTime?
+  periodStart DateTime?          @db.Date
+  periodEnd   DateTime?          @db.Date
+  payload     Json?
+  createdById String
+  approvedById String?
+  approvedAt  DateTime?
+  completedAt DateTime?
+  version     Int                @default(1)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  deletedAt   DateTime?
+
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  customer  Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy User      @relation("CreatedWorkflowCases", fields: [createdById], references: [id], onDelete: Restrict)
+  assignedTo User?    @relation("AssignedWorkflowCases", fields: [assignedToId], references: [id], onDelete: SetNull)
+  approvedBy User?    @relation("ApprovedWorkflowCases", fields: [approvedById], references: [id], onDelete: SetNull)
+  events    WorkflowCaseEvent[]
+
+  @@index([workflowKey, status, dueAt])
+  @@index([companyId, periodStart, periodEnd])
+  @@index([branchId, status])
+  @@index([customerId, workflowKey])
+  @@index([sourceType, sourceId])
+  @@index([assignedToId, status])
+  @@index([deletedAt])
+}
+
+/// Append-only history for task assignment, review, exceptions and outcomes.
+model WorkflowCaseEvent {
+  id          String   @id @default(cuid())
+  caseId      String
+  action      String
+  fromStatus  WorkflowCaseStatus?
+  toStatus    WorkflowCaseStatus?
+  note        String?
+  payload     Json?
+  actorId     String?
+  createdAt   DateTime @default(now())
+
+  workflowCase WorkflowCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("WorkflowCaseEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([caseId, createdAt])
+  @@index([actorId, createdAt])
 }

@@ -42,14 +42,18 @@ export const authMiddleware = async (
 
   // Hydrate permission context. Failures here log out the user — the token
 
-
-const ctx = await getPermissionContext(decoded.userId);
-
+  const ctx = await getPermissionContext(decoded.userId);
 
   if (!ctx) {
     return sendError(res, 401, {
       code: "UNAUTHORIZED",
       message: "Your account is no longer active",
+    });
+  }
+  if ((decoded.sessionVersion ?? 0) !== ctx.sessionVersion) {
+    return sendError(res, 401, {
+      code: "SESSION_REVOKED",
+      message: "Your session has expired. Please sign in again.",
     });
   }
   req.ctx = ctx;

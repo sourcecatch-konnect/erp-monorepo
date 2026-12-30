@@ -23,6 +23,10 @@ no container registry involved. The instance only ever runs
   ports and no internet access**.
 - `migrate` runs `prisma migrate deploy` before the server starts; the server
   waits for it to complete successfully.
+- A private ClamAV service scans uploaded attachments. The host needs at least
+  4 GiB RAM available for ClamAV signature loading and reload peaks; confirm
+  capacity before deploying this stack. Files remain unavailable if scanning
+  is down or fails.
 - The web bundle is built with `NEXT_PUBLIC_API_URL=/api` and
   `NEXT_PUBLIC_SOCKET_URL=/`, so the browser only ever talks to the Caddy
   origin — same-origin cookies, no CORS pain.
@@ -49,21 +53,21 @@ cat skerp-deploy.pub >> ~/.ssh/authorized_keys
 
 Secrets (Settings → Secrets and variables → Actions → Secrets):
 
-| Secret          | Value                                    |
-| --------------- | ---------------------------------------- |
-| `PROD_SSH_HOST` | instance IP / hostname                   |
-| `PROD_SSH_USER` | deploy user (in the `docker` group)      |
+| Secret          | Value                                          |
+| --------------- | ---------------------------------------------- |
+| `PROD_SSH_HOST` | instance IP / hostname                         |
+| `PROD_SSH_USER` | deploy user (in the `docker` group)            |
 | `PROD_SSH_KEY`  | contents of the `skerp-deploy` **private** key |
-| `PROD_SSH_PORT` | optional, defaults to 22                 |
+| `PROD_SSH_PORT` | optional, defaults to 22                       |
 
 Variables (same page → Variables), all optional:
 
-| Variable                            | Value                              |
-| ----------------------------------- | ---------------------------------- |
-| `PROD_DEPLOY_PATH`                  | defaults to `/opt/skerp`           |
-| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`   | baked into the web bundle at build |
-| `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`    | baked into the web bundle at build |
-| `NEXT_PUBLIC_FEEDBACK_ENABLED`      | `true` shows the Feedback button (baked in at build); the server also needs `FEEDBACK_ENABLED=true` in `.env` |
+| Variable                          | Value                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `PROD_DEPLOY_PATH`                | defaults to `/opt/skerp`                                                                                      |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | baked into the web bundle at build                                                                            |
+| `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`  | baked into the web bundle at build                                                                            |
+| `NEXT_PUBLIC_FEEDBACK_ENABLED`    | `true` shows the Feedback button (baked in at build); the server also needs `FEEDBACK_ENABLED=true` in `.env` |
 
 ## Deploying
 

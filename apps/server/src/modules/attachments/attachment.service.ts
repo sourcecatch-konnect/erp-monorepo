@@ -2,16 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { CreateAttachmentInput } from "@skerp/validators/attachments";
 import { db } from "../../../prisma/prisma.js";
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   NotFoundError,
 } from "../../lib/error.js";
 import {
   deleteObject,
+  getObjectStream,
   headObject,
   presignDownload,
   presignUpload,
 } from "../../lib/s3.js";
+import { AntivirusUnavailableError, scanStream } from "./antivirus.js";
 
 const DEFAULT_MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_ALLOWED_MIME = [
@@ -62,6 +65,7 @@ export const createAttachment = async (
   input: CreateAttachmentInput,
   userId: string,
   limits: AttachmentLimits = {},
+  branchId: string | null = null,
 ) => {
   const maxBytes = limits.maxBytes ?? maxSizeBytes();
   if (input.sizeBytes > maxBytes) {
@@ -83,6 +87,7 @@ export const createAttachment = async (
     data: {
       entityType: input.entityType,
       entityId: input.entityId,
+      branchId,
       s3Key,
       originalName: input.originalName,
       mime: input.mime,
@@ -97,11 +102,7 @@ export const createAttachment = async (
 };
 
 /**
- * Confirm the browser finished its PUT: verify the object exists in S3 and mark
- * the row uploaded + available. (Antivirus scanning is not wired up right now —
- * files are marked CLEAN on upload. Re-enabling ClamAV later means setting this
- * back to PENDING and re-adding the scan worker; the status field already exists.)
- */
+ * Confirm the browser PUT landed, validate its stored metadata, and scan its bytes. The file remains unavailable unless the scanner returns CLEAN. */
 export const completeUpload = async (id: string) => {
   const attachment = await db.attachment.findFirst({
     where: { id, deletedAt: null },
@@ -117,14 +118,69 @@ export const completeUpload = async (id: string) => {
     );
   }
 
-  return db.attachment.update({
+  const maxBytes = maxSizeBytes();
+  const actualMime = head.contentType?.split(";")[0]?.trim().toLowerCase();
+  const allowed = allowedMimes();
+  if (head.size > maxBytes || (actualMime && !allowed.includes(actualMime))) {
+    await deleteObject(attachment.s3Key).catch(() => undefined);
+    await db.attachment.update({
+      where: { id },
+      data: {
+        uploaded: true,
+        sizeBytes: head.size,
+        antivirusStatus: "FAILED",
+        scanError:
+          head.size > maxBytes
+            ? "Uploaded file exceeds the configured size limit"
+            : "Uploaded file type does not match an allowed type",
+      },
+    });
+    throw new BadRequestError(
+      "Uploaded file failed storage validation",
+      "UPLOAD_VALIDATION_FAILED",
+    );
+  }
+
+  const uploaded = await db.attachment.update({
     where: { id },
     data: {
       uploaded: true,
       sizeBytes: head.size || attachment.sizeBytes,
-      antivirusStatus: "CLEAN",
+      antivirusStatus: "PENDING",
+      scanError: null,
     },
   });
+
+  try {
+    const result = await scanStream(await getObjectStream(attachment.s3Key));
+    if (result === "INFECTED") {
+      await db.attachment.update({
+        where: { id },
+        data: { antivirusStatus: "INFECTED", scanError: "Malware detected" },
+      });
+      await deleteObject(attachment.s3Key).catch(() => undefined);
+      throw new ConflictError(
+        "Uploaded file failed the malware scan",
+        "ATTACHMENT_INFECTED",
+      );
+    }
+
+    return db.attachment.update({
+      where: { id },
+      data: { antivirusStatus: "CLEAN", scanError: null },
+    });
+  } catch (error) {
+    if (error instanceof ConflictError) throw error;
+    const message =
+      error instanceof AntivirusUnavailableError
+        ? "Antivirus scanner is unavailable; file remains quarantined"
+        : "Antivirus scan could not be completed; file remains quarantined";
+    await db.attachment.update({
+      where: { id: uploaded.id },
+      data: { antivirusStatus: "PENDING", scanError: message },
+    });
+    throw new AppError(message, 503, "ANTIVIRUS_UNAVAILABLE");
+  }
 };
 
 export const listByEntity = (entityType: string, entityId: string) =>
