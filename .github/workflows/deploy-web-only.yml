@@ -1,0 +1,78 @@
+name: Deploy web-only production update
+
+# This release path replaces only the Next.js web container. It does not run
+# migrations or recreate the API, database, Redis, or ClamAV services.
+on:
+  push:
+    branches:
+      - codex/dark-mode-web-deploy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production-web
+  cancel-in-progress: false
+
+env:
+  DEPLOY_PATH: ${{ vars.PROD_DEPLOY_PATH || '/opt/skerp' }}
+  SSH_PORT: ${{ secrets.PROD_SSH_PORT || 22 }}
+
+jobs:
+  build-and-deploy-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: meta
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          target: runner
+          load: true
+          tags: skerp-web:${{ steps.meta.outputs.tag }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=/api
+            NEXT_PUBLIC_SOCKET_URL=/
+            NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+            NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID=${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID }}
+            NEXT_PUBLIC_FEEDBACK_ENABLED=${{ vars.NEXT_PUBLIC_FEEDBACK_ENABLED }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          echo "SSH_DEST=$SSH_USER@$SSH_HOST" >> "$GITHUB_ENV"
+
+      - name: Stream web image to instance
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker save "skerp-web:$TAG" \
+            | gzip \
+            | ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -p "$SSH_PORT" "$SSH_DEST" "gunzip | docker load"
+
+      - name: Replace web container only
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -p "$SSH_PORT" "$SSH_DEST" \
+            "cd '$DEPLOY_PATH' && IMAGE_TAG='$TAG' docker compose -f docker-compose.prod.yml up -d --no-deps web && docker compose -f docker-compose.prod.yml ps web && curl --fail --silent --show-error http://127.0.0.1:3001/ >/dev/null"

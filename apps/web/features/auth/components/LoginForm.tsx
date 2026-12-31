@@ -9,6 +9,7 @@ import { Button } from "@skerp/ui/components/button";
 import { Label } from "@skerp/ui/components/lable";
 import { ROUTES } from "@/config/routes";
 import { useAuth } from "../hooks/useAuth";
+import { ThemeToggle } from "@/features/theme/ThemeToggle";
 
 type LoginFormValues = {
   email: string;
@@ -46,7 +47,8 @@ export function LoginForm() {
   });
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted px-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-muted px-4">
+      <ThemeToggle className="absolute right-4 top-4" />
       <div className="w-full max-w-md rounded-md border border-border bg-card p-8">
         {/* Header */}
         <div className="mb-8 text-center">

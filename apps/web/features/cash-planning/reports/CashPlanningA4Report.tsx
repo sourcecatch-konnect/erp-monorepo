@@ -228,6 +228,7 @@ function ReportFrame({ children }: { children: React.ReactNode }) {
     <>
       <div
         id="cash-planning-a4-report"
+        data-theme-surface="paper"
         className="mx-auto w-[210mm] max-w-full bg-white px-[9mm] py-[7mm] text-foreground shadow-sm print:w-full print:p-0 print:shadow-none"
       >
         {children}

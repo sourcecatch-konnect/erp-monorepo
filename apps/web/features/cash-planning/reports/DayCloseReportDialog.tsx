@@ -134,6 +134,7 @@ export function DayCloseReportDialog({ day, open, onOpenChange }: Props) {
         <div className="max-h-[78vh] overflow-auto bg-muted/40 p-5 print:max-h-none print:overflow-visible print:bg-white print:p-0">
           <div
             id="day-close-report"
+            data-theme-surface="paper"
             className="mx-auto w-[148mm] bg-white px-[12mm] py-[10mm] text-foreground shadow-sm print:w-full print:p-0 print:shadow-none"
           >
             {/* header */}

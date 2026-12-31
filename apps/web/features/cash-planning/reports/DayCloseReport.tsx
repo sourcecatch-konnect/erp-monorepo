@@ -102,6 +102,7 @@ export function DayCloseReport({ day }: { day: CashPlanDayView }) {
     <>
       <div
         id="day-close-report"
+        data-theme-surface="paper"
         className="mx-auto w-[148mm] max-w-full bg-white px-[12mm] py-[10mm] text-foreground shadow-sm print:w-full print:p-0 print:shadow-none"
       >
         {/* header */}

@@ -240,6 +240,60 @@
   }
 }
 
+/* Legacy modules use a few Tailwind neutral utilities directly. Keep those
+   surfaces and labels in step with the token-based theme across the ERP. */
+.dark [class~="bg-white"]:not([data-theme-surface="paper"]) {
+  background-color: var(--card) !important;
+}
+.dark [class~="bg-slate-50"],
+.dark [class~="bg-slate-100"] {
+  background-color: var(--background) !important;
+}
+.dark [class~="bg-slate-200"],
+.dark [class~="bg-slate-500"] {
+  background-color: var(--muted) !important;
+}
+.dark [class~="bg-slate-800"],
+.dark [class~="bg-slate-900"],
+.dark [class~="bg-gray-800"] {
+  background-color: var(--card) !important;
+}
+.dark [class~="text-slate-900"],
+.dark [class~="text-slate-700"],
+.dark [class~="text-slate-600"] {
+  color: var(--foreground) !important;
+}
+.dark [class~="text-slate-500"],
+.dark [class~="text-slate-400"],
+.dark [class~="text-gray-500"] {
+  color: var(--muted-foreground) !important;
+}
+.dark [class~="border-slate-200"],
+.dark [class~="border-slate-300"],
+.dark [class~="border-slate-400"],
+.dark [class~="border-slate-500"] {
+  border-color: var(--border) !important;
+}
+.dark [data-theme-surface="paper"] {
+  color: oklch(0.16 0.005 92) !important;
+}
+.dark [data-theme-surface="paper"] .text-foreground {
+  color: oklch(0.16 0.005 92) !important;
+}
+.dark [data-theme-surface="paper"] .text-muted-foreground {
+  color: oklch(0.42 0.01 92) !important;
+}
+
+@media print {
+  .dark [class~="bg-white"] {
+    background-color: white !important;
+    color: black !important;
+  }
+  .dark [class~="bg-white"] * {
+    color: black !important;
+  }
+}
+
 /* Motion vocabulary: micro-interactions stay 150–300ms ease-out; honor OS setting */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -13,6 +13,7 @@ import { NotificationBellButton } from "@/features/notifications/NotificationBel
 import { TrainingEnvironmentBadge } from "@/features/training";
 // remove-before-prod: in-app feedback (testing phase only).
 import { FeedbackLauncher } from "@/features/feedback";
+import { ThemeToggle } from "@/features/theme/ThemeToggle";
 
 /**
  * Authenticated app frame: collapsible sidebar + a top bar with the
@@ -34,6 +35,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <AppBreadcrumb />
             <TrainingEnvironmentBadge />
             <div className="ml-auto flex items-center gap-2">
+              <ThemeToggle />
               <FeedbackLauncher />
               <NotificationBellButton />
             </div>

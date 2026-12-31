@@ -6,6 +6,7 @@ import { Provider as ReduxProvider } from "react-redux";
 import { TooltipProvider } from "@skerp/ui/components/tooltip";
 import { store } from "@/store/store";
 import { AuthBootstrap } from "@/features/auth";
+import { ThemeProvider } from "@/features/theme/ThemeProvider";
 
 /** Client-side providers wrapped around the whole app in the root layout. */
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -26,15 +27,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <ReduxProvider store={store}>
-      <QueryClientProvider client={queryClient}>
-        {/* App-wide, so any component can show a tooltip without wrapping
-            itself — permission hints in particular appear all over. Features
-            that already nest their own provider keep working. */}
-        <TooltipProvider delayDuration={200}>
-          <AuthBootstrap>{children}</AuthBootstrap>
-        </TooltipProvider>
-      </QueryClientProvider>
-    </ReduxProvider>
+    <ThemeProvider>
+      <ReduxProvider store={store}>
+        <QueryClientProvider client={queryClient}>
+          {/* App-wide, so any component can show a tooltip without wrapping
+              itself — permission hints in particular appear all over. Features
+              that already nest their own provider keep working. */}
+          <TooltipProvider delayDuration={200}>
+            <AuthBootstrap>{children}</AuthBootstrap>
+          </TooltipProvider>
+        </QueryClientProvider>
+      </ReduxProvider>
+    </ThemeProvider>
   );
 }
