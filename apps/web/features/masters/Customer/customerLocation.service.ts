@@ -49,4 +49,6 @@ export const customerLocationApi = {
 export const customerLocationKeys = {
   list: (customerId: string, cityId?: string) =>
     ["customer-locations", customerId, cityId ?? "all"] as const,
+  lookup: (customerId: string) =>
+    ["lookup", "customer-locations", customerId] as const,
 };

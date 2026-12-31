@@ -56,9 +56,14 @@ export default function CustomerLocationsEditor({ customerId, cities }: Props) {
   });
 
   const invalidate = () =>
-    queryClient.invalidateQueries({
-      queryKey: customerLocationKeys.list(customerId),
-    });
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: customerLocationKeys.list(customerId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: customerLocationKeys.lookup(customerId),
+      }),
+    ]);
 
   const create = useMutation({
     mutationFn: () => {

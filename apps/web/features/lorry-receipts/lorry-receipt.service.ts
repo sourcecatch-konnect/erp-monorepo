@@ -24,6 +24,7 @@ import {
   unwrapApiResponse,
   unwrapListResponse,
 } from "../masters/_shared/master-api";
+import { customerLocationKeys } from "../masters/Customer/customerLocation.service";
 
 /**
  * LR-level API. An LR is a single consignment within an LRGroup — creation,
@@ -613,7 +614,7 @@ export const lrLookupKeys = {
     ["lookup", "attachable-trips", consignorId ?? "all"] as const,
   confirmedTruckOrders: ["lookup", "confirmed-truck-orders"] as const,
   customerLocations: (customerId: string) =>
-    ["lookup", "customer-locations", customerId] as const,
+    customerLocationKeys.lookup(customerId),
   orderContext: (orderId: string) =>
     ["lookup", "order-context", orderId] as const,
 };
