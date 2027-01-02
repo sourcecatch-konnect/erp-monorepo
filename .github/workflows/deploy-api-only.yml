@@ -1,0 +1,81 @@
+name: Deploy API-only production update
+
+on:
+  push:
+    branches:
+      - codex/lr-title-letter-spacing
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_PATH: ${{ vars.PROD_DEPLOY_PATH || '/opt/skerp' }}
+  SSH_PORT: ${{ secrets.PROD_SSH_PORT || 22 }}
+
+jobs:
+  build-and-deploy-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: meta
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          target: runner
+          load: true
+          tags: skerp-server:${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=server
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          echo "SSH_DEST=$SSH_USER@$SSH_HOST" >> "$GITHUB_ENV"
+
+      - name: Stream API image to instance
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          docker save "skerp-server:$TAG" \
+            | gzip \
+            | ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -p "$SSH_PORT" "$SSH_DEST" "gunzip | docker load"
+
+      - name: Replace API container only
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -p "$SSH_PORT" "$SSH_DEST" \
+            "cd '$DEPLOY_PATH' && IMAGE_TAG='$TAG' docker compose -f docker-compose.prod.yml up -d --no-deps server && docker compose -f docker-compose.prod.yml ps server"
+
+      - name: Verify production API health
+        run: |
+          for attempt in $(seq 1 120); do
+            if curl --fail --silent --show-error https://test-erp.sktranslines.com/api/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Production API did not become healthy within 4 minutes" >&2
+          exit 1
