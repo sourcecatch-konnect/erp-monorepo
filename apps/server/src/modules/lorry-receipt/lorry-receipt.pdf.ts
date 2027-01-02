@@ -574,7 +574,8 @@ export const buildLrPdfHtml = (
   .cert-box { min-height: 12mm; border: 1px solid #777; display: flex; flex-direction: column; justify-content: center; align-items: center; font-size: 6px; line-height: 1.05; }
   .cert-box strong { font-size: 7px; }
   .cert-box small { margin-top: 1mm; font-size: 5px; text-transform: uppercase; }
-  .company-line {  padding: 0 1mm; font-size: 9px; line-height: 0.85; }
+  .company-line { padding: 0 1mm; font-size: 9px; line-height: 1.1; }
+  .company-line + .company-line { margin-top: 1mm; }
   .blank-letterhead { height: 29mm; }
 .title-row {
   position: relative;
@@ -589,8 +590,7 @@ export const buildLrPdfHtml = (
   text-align: center;
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 2px;
-  word-spacing: 3px;
+  letter-spacing: 0.7px;
 }
 .doc-title span {
   display: inline-block;
