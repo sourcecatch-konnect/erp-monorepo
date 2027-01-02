@@ -589,7 +589,7 @@ export const buildLrPdfHtml = (
   text-align: center;
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.7px;
+  letter-spacing: 1.5px;
 }
 .doc-title span {
   display: inline-block;
